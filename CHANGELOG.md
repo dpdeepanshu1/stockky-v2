@@ -1,3 +1,16 @@
+## 29 Nov 2026 - Round 708 (E730): the upload zip carried six local leftovers that git ignores
+
+ * **Found:** `merged-log.txt` (empty), `ps_report.txt`, `rt_breakdown.txt`, `rt_2026-11-02.json`, `rt_records_120d.json` and `docker-compose.yml.bak.20261114_172709` sat in the repo root. All match `.gitignore` (`/merged-log.txt`, `/ps_report.txt`, `/rt_*.txt`, `/rt_*.json`, `*.bak.*`), and no code, script or compose file reads them (only `.gitignore` and `scripts/test_round588_gitignore.py` name them). `headlines.csv` stays: `scripts/label_headlines.py` reads it.
+ * **Change:** the six files are left out of this zip (about 0.7 MB). No code, test or setting changed. Your own copies on the VM are untouched.
+ * **Checked:** `scripts/test_round588_gitignore.py` passes.
+
+## 29 Nov 2026 - Round 707 (E729): `npm test` stopped at `swing.test.mjs`, so every frontend test after it never ran
+
+ * **Found (full audit of the round 706 zip, every suite run):** Position Stocks 5893, Real Trade 6732 (+1 skipped), api-gateway 10043, market-data 2025, analysis-intelligence 2992, notification-scheduler 264, calibration-runner 475, F&O 821 (+23 skipped), `scripts/` 906: all pass, `tsc --noEmit` clean, all `scripts/check_*.py` ok. The one failure was `frontend/src/swing.test.mjs` line 123: `swing_status` / `swing_ledger` in `real-trade-service/main.py` are now plain `def` behind `@_offload`, but the test cut the source at `'async def swing_status'`. `indexOf` returned -1, the slice was wrong, and the assertion `swing_status no longer sends "mode"` failed. `npm test` chains every test with `&&`, so about 60 later test files (design, trading, control, board, ...) were never reached.
+ * **Change (`frontend/src/swing.test.mjs`, test only):** the contract check finds the two routes with a regex that accepts `def` or `async def`, and fails with a clear "not found" if a route is renamed, instead of slicing from -1. No service code changed.
+ * **Checked:** `npm test` now runs to the last file (`treemapLayout`) and passes.
+ * **Not run here:** the decision-prediction service has no test folder; no live VM, Dhan or database checks (the sandbox cannot reach them).
+
 ## 28 Nov 2026 - Round 706 (E728): the round 705 "then refused by" line mixed in short-side refusals; long side only, and what the 25-27 Nov read says
 
  * **Found (VM run of round 705, pasted):** the 26 Nov line read `SHORT_STRUCTURE_BULLISH x7, NEAR_DAY_LOW x3 ... SHORT_BOARD_CONVICTION x2, VWAP_ABOVE x2`: those are SHORT refusals of the same symbols (a stock under its open is also a short candidate). A SOFT row is a long-side row, so they are not where the softened long entry went. My round 705 counted every skipp row of the symbol.

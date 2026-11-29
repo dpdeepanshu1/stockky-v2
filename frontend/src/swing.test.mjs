@@ -120,7 +120,9 @@ assert.equal(inr(null), "-");
 // CONTRACT with the backend: every key the TypeScript type promises is a key swing_status() / swing.engine really writes, so the page cannot read a field that never arrives.
 const root = new URL("../../", import.meta.url);
 const main = readFileSync(new URL("services/real-trade-service/main.py", root), "utf8");
-const status = main.slice(main.indexOf('async def swing_status'), main.indexOf('async def swing_ledger'));
+// The routes are plain `def` behind @_offload (they were `async def`); match either so the contract check never slices from -1.
+const defAt = (name) => { const m = new RegExp(`(?:async )?def ${name}\\(`).exec(main); assert.ok(m, `${name} not found in real-trade-service/main.py`); return m.index; };
+const status = main.slice(defAt("swing_status"), defAt("swing_ledger"));
 for (const k of ["mode", "live_real_enabled", "max_trade_value", "max_positions", "max_hold_days", "universe_size", "universe_source", "scan", "scan_universe", "runtime", "shadow", "pause", "open_positions", "planned", "wiring"]) {
   assert.ok(status.includes(`"${k}"`), `swing_status no longer sends "${k}"`);
 }

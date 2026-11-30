@@ -1972,6 +1972,7 @@ services/position-stocks-service/orders/flow_gate.py
 services/position-stocks-service/orders/gain_room.py
 services/position-stocks-service/orders/gap_event.py
 services/position-stocks-service/orders/gap_rank.py
+services/position-stocks-service/orders/gate_or.py
 services/position-stocks-service/orders/gate_policy.py
 services/position-stocks-service/orders/gate_policy_job.py
 services/position-stocks-service/orders/guard_stats.py
@@ -2414,6 +2415,9 @@ services/position-stocks-service/tests/test_round660_universe_filter.py
 services/position-stocks-service/tests/test_round661_backfill_caps.py
 services/position-stocks-service/tests/test_round675_midday_size.py
 services/position-stocks-service/tests/test_round694_catalog_no_duplicate_keys.py
+services/position-stocks-service/tests/test_round709_gate_or.py
+services/position-stocks-service/tests/test_round711_no_setup_default.py
+services/position-stocks-service/tests/test_round713_gate_or_entry.py
 services/position-stocks-service/tests/test_rr_floor_1_2.py
 services/position-stocks-service/tests/test_scalp_review_20261005.py
 services/position-stocks-service/tests/test_screening_engine.py
@@ -2496,6 +2500,7 @@ services/real-trade-service/entry_engine/event_risk.py
 services/real-trade-service/entry_engine/flow_gate.py
 services/real-trade-service/entry_engine/gap_event.py
 services/real-trade-service/entry_engine/gap_rank.py
+services/real-trade-service/entry_engine/gate_or.py
 services/real-trade-service/entry_engine/global_cues.py
 services/real-trade-service/entry_engine/intraday_width.py
 services/real-trade-service/entry_engine/kronos_gate.py
@@ -3061,6 +3066,9 @@ services/real-trade-service/tests/test_round689_untagged_wait_tags.py
 services/real-trade-service/tests/test_round691_direct_wait_tags.py
 services/real-trade-service/tests/test_round692_eod_scan_wait_tags.py
 services/real-trade-service/tests/test_round695_charges_cumulative_offload.py
+services/real-trade-service/tests/test_round709_gate_or.py
+services/real-trade-service/tests/test_round711_no_setup_default.py
+services/real-trade-service/tests/test_round712_gate_or_entry.py
 services/real-trade-service/tests/test_rt_circuit_breaker.py
 services/real-trade-service/tests/test_rt_entry_helpers.py
 services/real-trade-service/tests/test_rt_reconcile.py

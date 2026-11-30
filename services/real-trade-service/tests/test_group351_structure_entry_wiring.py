@@ -33,7 +33,8 @@ def _cand(db, summary, symbol="GOODCO"):
 
 @pytest.fixture(autouse=True)
 def _cfg(monkeypatch):
-    for k, v in (("STRUCTURE_GATE_MODE", "off"), ("STRUCTURE_GATE_DEMO_MODE", "off"), ("STRUCTURE_REQUIRE_DATA", False),
+    # round 709: these tests judge the structure gate alone, so the OR group (order_flow / structure / time_machine) is off here; test_round709_gate_or.py covers the group
+    for k, v in (("ENTRY_GATE_OR_MODE", "off"), ("STRUCTURE_GATE_MODE", "off"), ("STRUCTURE_GATE_DEMO_MODE", "off"), ("STRUCTURE_REQUIRE_DATA", False),
                  ("STRUCTURE_STOP_MODE", "off"), ("STRUCTURE_MAX_CHASE_ATR", 1.5), ("STRUCTURE_MAX_STRETCH_ATR", 3.0),
                  ("STRUCTURE_MIN_ROOM_ATR", 0.5), ("STRUCTURE_MIN_RR", 1.2), ("STRUCTURE_BEARISH_BLOCK", True),
                  ("STRUCTURE_REJECT_STOP_WIDE", True), ("STRUCTURE_MAX_AGE_DAYS", 7.0), ("STRUCTURE_MAX_PRICE_DEV_PCT", 15.0),

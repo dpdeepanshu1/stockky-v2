@@ -50,7 +50,7 @@ from tz_utils import ist_now, is_market_open_ist
 import pipeline_status as pstat
 from watchlist_engine import symbol_filter as _symbol_filter
 from execution.dhan_client import round_to_tick
-from entry_engine import size_floor, gap_event, setup_live, setup_stamp, approve_first, calendar_gate, circuit_gate, event_risk, kronos_gate, liquidity_gate, soft_gates, opening_gate, order_flow, opening_guard, opening_protect, orb_shadow, preopen, prev_day, regime_rules, stopout_guard, structure_gate, timesfm_gate, tm_gate, vix_gate, vwap_gate
+from entry_engine import size_floor, gap_event, setup_live, setup_stamp, approve_first, calendar_gate, circuit_gate, event_risk, gate_or, kronos_gate, liquidity_gate, soft_gates, opening_gate, order_flow, opening_guard, opening_protect, orb_shadow, preopen, prev_day, regime_rules, stopout_guard, structure_gate, timesfm_gate, tm_gate, vix_gate, vwap_gate
 from entry_engine import day_spike_gate, flow_gate, gap_rank, open_cues
 from entry_engine import board_client as _board_client, shortlist as _shortlist
 from entry_engine import pullback_rearm as _rearm
@@ -1417,7 +1417,12 @@ async def evaluate_mode(db: Session, mode: str, gate_armed: bool) -> dict:
         # ── Gate 4d-2 (E268): intraday order-flow tape ───────────────────────
         # Six-point order-flow checklist from market-data's tape (value area, HVN wall, aggressor, absorption / exhaustion, delta, big prints).
         # Refuses only on a RELIABLE tape with FLOW_GATE_MIN_AGAINST adverse checks; no tape / unreliable / slow = no opinion. FLOW_GATE_MODE live|log|off.
+        _or_ref: dict = {}                    # round 709 (E731): refusals of the OR group (order_flow, structure, time_machine), judged together after the last of them
+        _or_arm = None                        # a structure chase re-arm, applied only if the group ends up blocking
         _flow_reason = await flow_gate.check(decision, cand.symbol, "LONG")
+        if _flow_reason and gate_or.defers("order_flow"):
+            _or_ref["order_flow"] = _flow_reason
+            _flow_reason = None
         if _flow_reason:
             _wait_with_preview(_flow_reason)
             decision.gate_tag = "order_flow"
@@ -1465,6 +1470,12 @@ async def evaluate_mode(db: Session, mode: str, gate_armed: bool) -> dict:
                 except Exception:  # noqa: BLE001 - evidence only, never changes an entry
                     logger.warning("structure_observation.record failed for %s[%s] (evidence only, entry unaffected)",
                                    cand.symbol, mode, exc_info=True)
+                _sg_deferred = False
+                if _sg_enforced and gate_or.defers("structure"):          # round 709 (E731): judged with order_flow and time_machine below
+                    _or_ref["structure"] = _sg_block
+                    if _sg_chase_only:
+                        _or_arm = (_sg_block, float(tick.price), _tick_day_change_pct(tick) or 0.0, getattr(tick, "day_high", None))
+                    _sg_enforced, _sg_deferred = False, True
                 if _sg_enforced:
                     if _sg_chase_only:
                         _rearm.arm(mode, cand.symbol, _sg_block, float(tick.price), _tick_day_change_pct(tick) or 0.0,
@@ -1475,7 +1486,7 @@ async def evaluate_mode(db: Session, mode: str, gate_armed: bool) -> dict:
                     entry_details.append({"symbol": cand.symbol, "action": "WAIT", "reasoning": _sg_block,
                                            "risk_verdict": None, "gate_tag": _sg_tag})
                     continue
-                if _sg_lv.get("use") and _sg_lv.get("stop"):
+                if _sg_lv.get("use") and _sg_lv.get("stop") and not _sg_deferred:      # a structure verdict that refused keeps the ATR stop
                     stop_price = round(float(_sg_lv["stop"]), 2)
                     per_share_risk = entry_price - stop_price
                     decision.stop_basis = "structure"                   # group 396
@@ -1532,6 +1543,9 @@ async def evaluate_mode(db: Session, mode: str, gate_armed: bool) -> dict:
                 _tm_tgt_pct = (target_price - entry_price) / entry_price * 100.0
                 _tm_reason, _tm_ev = await asyncio.to_thread(tm_gate.evaluate, cand.symbol, _tm_stop_pct, _tm_tgt_pct, tick.price)
                 decision.flow_json = tm_gate.stamp(getattr(decision, "flow_json", None), _tm_ev)
+                if _tm_reason and gate_or.defers("time_machine"):
+                    _or_ref["time_machine"] = _tm_reason
+                    _tm_reason = None
                 if _tm_reason:
                     _wait_with_preview(_tm_reason)
                     decision.gate_tag = tm_gate.TAG
@@ -1541,6 +1555,24 @@ async def evaluate_mode(db: Session, mode: str, gate_armed: bool) -> dict:
             except Exception as _tm_err:  # noqa: BLE001 - a gate bug must never stop an entry
                 _tm_ev = None
                 logger.warning("entry_engine: time machine gate failed for %s (allowing): %s", cand.symbol, _tm_err)
+
+        # ── Gate 4i (round 709, E731): OR group result for order_flow / structure / time_machine ───────────────────────────────────────────
+        # Blocked only when too few of the three passed (ENTRY_GATE_OR_MIN_PASS); an out-voted refusal shrinks the size (soft penalty "or_gate").
+        if _or_ref:
+            _or_blocked, _or_hit, _or_pen, _or_reason = gate_or.evaluate(_or_ref)
+            if _or_blocked:
+                if _or_arm is not None:
+                    _rearm.arm(mode, cand.symbol, _or_arm[0], _or_arm[1], _or_arm[2], _or_arm[3], candidate_id=cand.id)
+                _or_tag = {"structure": structure_gate.TAG, "time_machine": tm_gate.TAG}.get(_or_hit[0], _or_hit[0])
+                _wait_with_preview(_or_reason)
+                decision.gate_tag = _or_tag
+                db.add(decision)
+                entry_details.append({"symbol": cand.symbol, "action": "WAIT", "reasoning": _or_reason, "risk_verdict": None, "gate_tag": _or_tag})
+                continue
+            if _or_pen and _or_pen < 1.0:
+                _soft_pen["or_gate"] = _or_pen
+                logger.info("entry_engine: %s %s ENTRY_GATE_OR: passed although %s refused (x%.2f size) - %s", mode, cand.symbol, "+".join(_or_hit), _or_pen,
+                            " | ".join(f"{g}: {str(_or_ref[g])[:90]}" for g in _or_hit))
 
         # ── Gate 5: reward:risk floor ─────────────────────────────────────────
         rr = _reward_risk_ratio(entry_price, stop_price, target_price)
@@ -1727,7 +1759,7 @@ async def evaluate_mode(db: Session, mode: str, gate_armed: bool) -> dict:
         # round 591: no entry before OPENING_NO_SETUP_SINCE_IST (09:20); from then to OPENING_NO_SETUP_UNTIL_IST (15:30) a long with no matched setup waits (16 Nov: 7 failed-entry exits, all no-setup). A WAIT, looked at again next cycle. Fails open.
         _wns_reject = setup_live.window_no_setup_refusal(
             _setup_res, now=ist_now(), exempt=bool(_rearm.has_waiver(mode, cand.symbol)), enabled=bool(getattr(config, "OPENING_NO_SETUP_REFUSE", True)),
-            until=str(getattr(config, "OPENING_NO_SETUP_UNTIL_IST", "15:30")), since=str(getattr(config, "OPENING_NO_SETUP_SINCE_IST", "09:20")))
+            until=str(getattr(config, "OPENING_NO_SETUP_UNTIL_IST", "09:45")), since=str(getattr(config, "OPENING_NO_SETUP_SINCE_IST", "09:20")))
         if _wns_reject and isinstance(_or_ctx, dict) and not (isinstance(_setup_res, dict) and _setup_res.get("why") == "walk_error"):   # a failed setup walk is never rescued
             _or_shadow_record(decision, mode, cand.symbol, _or_shadow.rule_b(            # round 599: shadow rule B (record only)
                 _wns_reject, _or_ctx.get("event"), _or_ctx.get("above_vwap"), _or_ctx.get("sector_third"), _or_ctx.get("priced_in"),

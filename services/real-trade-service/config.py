@@ -540,7 +540,9 @@ NO_SETUP_MODE = ((os.getenv("NO_SETUP_MODE") or "").strip() or "off").lower()
 # all three setups can fire) a long that matched no setup is WAITed (gate tag no_setup_window); it is looked at again next cycle, and from 09:45 it is as before (NO_SETUP_MODE decides).
 # Never for a pullback re-arm entry; an engine error or a missing walk lets the entry go on. false = old behaviour. The 09:45 end is a starting value: check the entry times of the 16 Nov failures.
 OPENING_NO_SETUP_REFUSE = ((os.getenv("OPENING_NO_SETUP_REFUSE") or "").strip() or "true").lower() == "true"
-OPENING_NO_SETUP_UNTIL_IST = (os.getenv("OPENING_NO_SETUP_UNTIL_IST") or "").strip() or "15:30"
+# round 711 (E733): default back to 09:45 (30 Nov: no_setup_window was the largest single blocker, 77 names). 09:20-09:45 is where the 16 Nov failed entries were (all 09:31-09:35); from 09:45 a plain
+# shortlist long is judged by the other hard gates and the round 709 OR group instead of waiting for a setup. Set 15:30 in .env to restore the all-day rule.
+OPENING_NO_SETUP_UNTIL_IST = (os.getenv("OPENING_NO_SETUP_UNTIL_IST") or "").strip() or "09:45"
 # widened the same day (owner decision): wait until OPENING_NO_SETUP_SINCE_IST (09:20, no entry at all before it), then only a setup that matched (S1 / S2 / S3) may enter, until
 # OPENING_NO_SETUP_UNTIL_IST (15:30). A plain shortlist entry is a WAIT (gate tag no_setup_window) and is looked at again next cycle, so a name that matches later is not lost.
 OPENING_NO_SETUP_SINCE_IST = (os.getenv("OPENING_NO_SETUP_SINCE_IST") or "").strip() or "09:20"
@@ -692,6 +694,14 @@ SIZE_STACK_FLOOR = max(0.0, min(1.0, _og_float("SIZE_STACK_FLOOR", 0.35)))
 # E285 round 152 (plan item 7): when this many soft size penalties (structure, VWAP, drift, spike, gain room, liquidity ...) are stacked on one entry AND the stack
 # would take the size under SIZE_STACK_FLOOR, the entry is a WAIT instead of a lift to the floor (about 20 entries hit the floor in 30 minutes on 2 Nov). 0 = off (always lift).
 SIZE_STACK_SKIP_MIN_PENALTIES = max(0, int(_og_float("SIZE_STACK_SKIP_MIN_PENALTIES", 3)))
+# Round 709 (E731): OR group over the three market-read gates (order_flow, structure, time_machine). Before: ONE refusal blocked the entry (AND of all three).
+# Now (ENTRY_GATE_OR_MODE=live): the entry is blocked only when fewer than ENTRY_GATE_OR_MIN_PASS of the gates in ENTRY_GATE_OR_GROUP pass; a gate that is off or has
+# no opinion counts as a pass. A refusal that was out-voted shrinks the size (x ENTRY_GATE_OR_PEN_PER_REFUSAL per refused gate, as one soft size penalty "or_gate").
+# Hard gates (cash, risk cap, cost model, stop, VIX, calendar, setup window) are untouched. off = the old AND behaviour. See entry_engine/gate_or.py.
+ENTRY_GATE_OR_MODE = ((os.getenv("ENTRY_GATE_OR_MODE") or "").strip() or "live").lower()
+ENTRY_GATE_OR_GROUP = (os.getenv("ENTRY_GATE_OR_GROUP") or "").strip() or "order_flow,structure,time_machine"
+ENTRY_GATE_OR_MIN_PASS = max(1, int(_og_float("ENTRY_GATE_OR_MIN_PASS", 1)))
+ENTRY_GATE_OR_PEN_PER_REFUSAL = max(0.3, min(1.0, _og_float("ENTRY_GATE_OR_PEN_PER_REFUSAL", 0.80)))
 STRUCTURE_OBS_EVAL_INTERVAL_S =max(60.0, _og_float("STRUCTURE_OBS_EVAL_INTERVAL_S", 3600.0))
 STRUCTURE_OBS_BATCH = max(1, int(_og_float("STRUCTURE_OBS_BATCH", 25)))
 STRUCTURE_OBS_HISTORY_TIMEOUT_S = max(1.0, _og_float("STRUCTURE_OBS_HISTORY_TIMEOUT_S", 8.0))

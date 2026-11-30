@@ -309,7 +309,7 @@ CATALOG = (
          targets=((_C, "OPENING_NO_SETUP_SINCE_IST"),), live=True, shipped="09:20"),
     Flag("OPENING_NO_SETUP_UNTIL_IST", "Matched-setup rule ends (IST)", "Loss-review guards", "time", looser="earlier",
          help="Round 591: the end of the matched-setup-only rule, HH:MM. 15:30 = the whole session. An earlier time (09:45) only guards the opening.",
-         targets=((_C, "OPENING_NO_SETUP_UNTIL_IST"),), live=True, shipped="15:30"),
+         targets=((_C, "OPENING_NO_SETUP_UNTIL_IST"),), live=True, shipped="09:45"),
     Flag("ENTRY_MIN_QTY_MODE", "Minimum shares: by cost gate or flat", "Loss-review guards", "enum", choices=("cost", "fixed"), looser="neutral",
          help="E273 round 23: cost = the floor is the smallest quantity (up to the flat minimum above) at which the cost gate passes, so a mid / high priced name is not dropped on a small trade cap; fixed = always the flat minimum.",
          targets=((_C, "ENTRY_MIN_QTY_MODE"),), live=True, shipped="cost"),

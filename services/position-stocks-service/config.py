@@ -935,7 +935,8 @@ MIDDAY_SIZE_UNTIL_IST = _get_str("MIDDAY_SIZE_UNTIL_IST", "14:00")
 OPENING_NO_SETUP_REFUSE = _get_bool("OPENING_NO_SETUP_REFUSE", True)
 # round 591 (widened): wait until OPENING_NO_SETUP_SINCE_IST (09:20), then until OPENING_NO_SETUP_UNTIL_IST (15:30) only a LONG that matched a setup enters (same switch as above).
 OPENING_NO_SETUP_SINCE_IST = _get_str("OPENING_NO_SETUP_SINCE_IST", "09:20")
-OPENING_NO_SETUP_UNTIL_IST = _get_str("OPENING_NO_SETUP_UNTIL_IST", "15:30")
+# round 711 (E733): default 09:45 (was 15:30); see real-trade-service/config.py. Set 15:30 in .env to restore the all-day rule.
+OPENING_NO_SETUP_UNTIL_IST = _get_str("OPENING_NO_SETUP_UNTIL_IST", "09:45")
 # round 612: LIVE "OR" rescue of the WINDOW_NO_SETUP wait (orders/or_live.py): above VWAP + 2 of (typed positive event, sector top third, order-flow tape up). live (default) / off.
 # Only from OR_LIVE_SINCE_IST, at most OR_LIVE_MAX_PER_DAY per IST day (0 = none); every hard gate still runs after it.
 OR_LIVE_MODE = _get_str("OR_LIVE_MODE", "live").strip().lower()
@@ -1512,6 +1513,13 @@ SOFT_GATE_MAX_PENALTY = max(0.5, min(3.9, _get_float("SOFT_GATE_MAX_PENALTY", 3.
 # the smallest size (SOFT_PENALTIES_TOO_HIGH: 34 in the 2 Nov 2 h tally). The total that still skips is now SOFT_PENALTY_SKIP_AT (6.0 = two factors both at the SOFT_GATE_MAX_PENALTY cap); between 4 and that the
 # entry goes on at the floor size. A value at or under 4 = the old total of 4.
 SOFT_PENALTY_SKIP_AT = max(4.0, _get_float("SOFT_PENALTY_SKIP_AT", 6.0))
+# Round 709 (E731): OR group over the three market-read gates of a LONG entry (time_machine, order_flow, structure). Before: one refusal ended the entry. Now
+# (ENTRY_GATE_OR_MODE=live): blocked only when fewer than ENTRY_GATE_OR_MIN_PASS of the gates in ENTRY_GATE_OR_GROUP pass (off / no opinion = pass). An out-voted refusal
+# adds ENTRY_GATE_OR_PEN_POINTS soft-penalty points per refused gate (key "or_gate"; size = base / (1 + points), skip at SOFT_PENALTY_SKIP_AT). off = the old AND.
+ENTRY_GATE_OR_MODE = ((os.getenv("ENTRY_GATE_OR_MODE") or "").strip() or "live").lower()
+ENTRY_GATE_OR_GROUP = (os.getenv("ENTRY_GATE_OR_GROUP") or "").strip() or "time_machine,order_flow,structure"
+ENTRY_GATE_OR_MIN_PASS = max(1, int(_get_float("ENTRY_GATE_OR_MIN_PASS", 1)))
+ENTRY_GATE_OR_PEN_POINTS = max(0.0, min(3.0, _get_float("ENTRY_GATE_OR_PEN_POINTS", 0.5)))
 # E285 round 129: a live price already ABOVE the cached resistance (raw room < 0: a breakout / gap through it) is not "no room". With STRUCTURE_ROOM_BEYOND_PENALTY > 0 it is a size penalty of that many z-units
 # (the thin-volume breakout and bearish-structure refusals still apply); 0 = the old refusal. A price still UNDER the resistance by less than a quarter of the room floor is refused as before.
 STRUCTURE_ROOM_BEYOND_PENALTY = max(0.0, min(3.0, _get_float("STRUCTURE_ROOM_BEYOND_PENALTY", 1.5)))

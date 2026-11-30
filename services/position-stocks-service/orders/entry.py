@@ -40,7 +40,7 @@ from control.kit import current_profile as _ms_current_profile
 from capital import heat_gate, ledger, shared_order_budget, shared_symbol_lock
 from execution import dhan_client
 from models import ScalpCandidateLog, ScalpGateState, ScalpPosition
-from orders import position_save, entry_stage_timer, candidate_log_writer, gate_policy, long_target, conviction, approve_first, entry_timing, gain_room, pullback_rearm, sizing, board_gate, calendar_gate, catalyst_gate, circuit_gate, cost_gate, depth_gate, entry_cap, flow_gate, entry_pause, learned_stop, liquidity_gate, midday_size, opening_protect, penny_gate, order_flow, live_anchor, orb_shadow, manual_buy_window, rr_floor, setup_engine, setup_inputs, setup_live, gap_rank, gap_event, setup_stamp, slot_ladder, soft_gates, stopout_guard, structure_gate, structure_observation, tm_gate, trade_odds, vwap_gate
+from orders import position_save, entry_stage_timer, candidate_log_writer, gate_policy, long_target, conviction, approve_first, entry_timing, gain_room, pullback_rearm, sizing, board_gate, calendar_gate, catalyst_gate, circuit_gate, cost_gate, depth_gate, entry_cap, flow_gate, gate_or, entry_pause, learned_stop, liquidity_gate, midday_size, opening_protect, penny_gate, order_flow, live_anchor, orb_shadow, manual_buy_window, rr_floor, setup_engine, setup_inputs, setup_live, gap_rank, gap_event, setup_stamp, slot_ladder, soft_gates, stopout_guard, structure_gate, structure_observation, tm_gate, trade_odds, vwap_gate
 from orders.adaptive import AdaptiveLevels, compute as compute_levels, widen_to_atr_floor
 from screening import intraday_eligibility, opening_gate, preopen, vix_gate
 from screening.engine import Candidate
@@ -1206,7 +1206,7 @@ def _attempt_entry_impl(
         _ons_now = None
     _ons_reject = setup_live.window_no_setup_refusal(
         _setup_res, now=_ons_now, exempt=bool(rearm) or bool(_reclaim), enabled=bool(getattr(config, "OPENING_NO_SETUP_REFUSE", True)),
-        until=str(getattr(config, "OPENING_NO_SETUP_UNTIL_IST", "15:30")), since=str(getattr(config, "OPENING_NO_SETUP_SINCE_IST", "09:20")))
+        until=str(getattr(config, "OPENING_NO_SETUP_UNTIL_IST", "09:45")), since=str(getattr(config, "OPENING_NO_SETUP_SINCE_IST", "09:20")))
     if _ons_reject and not (isinstance(_setup_res, dict) and _setup_res.get("why") in ("error", "walk_error")):
         # round 612: LIVE "OR" rescue (orders/or_live.py): no setup matched, but above VWAP + 2 of (typed positive event, sector top third, order-flow tape up). Fails closed;
         # only from OR_LIVE_SINCE_IST, a few per day; every later hard gate (capital, price guard, depth, circuit, caps) still runs.
@@ -1262,6 +1262,9 @@ def _attempt_entry_impl(
     # made-up sessions; AGAINST (both negative after charges and slippage) refuses the entry. It can only say NO; no data / slow data = no opinion and the
     # entry goes on. TM_GATE_MODE live | log | off. The verdict is stamped into flow_json["tm"] whatever it was. Never raises.
     _tm_reason, _flow_snap = tm_gate.entry_check(candidate.symbol, "LONG", levels.stop_pct, levels.target_pct, candidate.current_ltp, _flow_snap)
+    _or_ref: dict = {}      # round 709 (E731): refusals of the OR group (time_machine, order_flow, structure), judged together after the last of them
+    if _tm_reason and gate_or.defers("time_machine"):
+        _or_ref["time_machine"], _tm_reason = _tm_reason, None
     if _tm_reason:
         _hold_unlock(db, candidate.symbol)
         _log_candidate(db, candidate, "SKIPPED", _tm_reason, quality=quality)
@@ -1303,6 +1306,8 @@ def _attempt_entry_impl(
     # E268: intraday order-flow tape (orders/flow_gate.py): refuses only on a RELIABLE tape with FLOW_GATE_MIN_AGAINST adverse checks of the six-point
     # order-flow checklist; no tape / unreliable / slow = no opinion. FLOW_GATE_MODE live | log | off. Verdict stamped into flow_json["tape"]. Never raises.
     _flow_reject, _flow_snap = flow_gate.entry_check(candidate.symbol, "LONG", _flow_snap)
+    if _flow_reject and gate_or.defers("order_flow"):
+        _or_ref["order_flow"], _flow_reject = _flow_reject, None
     if _flow_reject:
         _hold_unlock(db, candidate.symbol)
         _log_candidate(db, candidate, "SKIPPED", _flow_reject, quality=quality)
@@ -1370,10 +1375,22 @@ def _attempt_entry_impl(
     if _struct_cap:   # group372 (WS-6): one observation row per symbol / IST day (passed + rejected); added to this session, never raises, never changes the entry
         structure_observation.record(db, candidate.symbol, candidate.current_ltp, _struct_cap.get("verdict") or {}, _struct_cap.get("summary"),
                                      _struct_cap.get("gate_mode") or "", bool(_struct_cap.get("enforced")))
+    if _struct_reject and gate_or.defers("structure"):
+        _or_ref["structure"], _struct_reject = _struct_reject, None
     if _struct_reject:
         _hold_unlock(db, candidate.symbol)
         _log_candidate(db, candidate, "SKIPPED", _struct_reject, quality=quality)
         return None
+    if _or_ref:      # round 709 (E731): blocked only when too few of the three passed; an out-voted refusal is a size penalty ("or_gate" points)
+        _or_blocked, _or_hit, _or_pts, _or_reason = gate_or.evaluate(_or_ref)
+        if _or_blocked:
+            _hold_unlock(db, candidate.symbol)
+            _log_candidate(db, candidate, "SKIPPED", _or_reason, quality=quality)
+            return None
+        if _or_pts > 0:
+            _penalties["or_gate"] = _or_pts
+            _soft_why["or_gate"] = "OR_GATE_GROUP: " + " | ".join(f"{g}: {str(_or_ref[g])[:100]}" for g in _or_hit)
+            logger.info("position-stocks entry: %s ENTRY_GATE_OR passed although %s refused (+%.2f penalty points)", candidate.symbol, "+".join(_or_hit), _or_pts)
     entry_stage_timer.mark("structure_gate")
     if _struct_pen:
         _penalties.update(_struct_pen)

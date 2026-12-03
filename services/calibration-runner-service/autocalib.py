@@ -104,6 +104,7 @@ PROTECTED: Dict[str, str] = {
     "SWING_MODE": "money safety (swing lane, E132): whether the swing lane may buy anything, decided by you after the replay, shadow and probe evidence, never by a report",
     "SWING_LIVE_REAL_ENABLED": "money safety (swing lane, E132): whether the swing lane may use real money, decided by you after the replay, shadow and probe evidence, never by a report",
     "SWING_MAX_TRADE_VALUE": "money safety (swing lane, E132): how much goes into one swing stock, decided by you after the replay, shadow and probe evidence, never by a report",
+    "SWING_MIN_TRADE_VALUE": "money safety (swing lane, round 714): the smallest swing position, decided by you after the INDORAMA cost evidence, never by a report",
     "SWING_MAX_POSITIONS": "money safety (swing lane, E132): how many swing positions may be open at once, decided by you after the replay, shadow and probe evidence, never by a report",
     "SWING_MAX_EXPOSURE_PCT": "money safety (swing lane, E132): how much of the account swing positions may hold, decided by you after the replay, shadow and probe evidence, never by a report",
     "SWING_LEARNED_HOLD_ENABLED": "swing lane (E283): the hold learned from the ledger's closed winners is a money-safety switch set by you, not tuned by a report",

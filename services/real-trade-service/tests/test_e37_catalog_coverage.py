@@ -14,6 +14,7 @@ EXEMPT = {
     "ENTRY_PRODUCT_MODE": "order product type (CNC / MIS) needs a restart and a broker check",
     "OR_SHADOW_MODE": "round 599 record-only OR evidence line; set in .env, restart the service",
     "ENTRY_GATE_OR_MODE": "round 709 OR group over order_flow / structure / time_machine; the roll-back (off) is set in .env and the service restarted, never a one-click toggle",
+    "RT_ENTRY_GATE_OR_MODE": "round 714 Real-Trade-only OR switch (empty = follow ENTRY_GATE_OR_MODE); set in .env and the service restarted, never a one-click toggle",
     "OR_LIVE_MODE": "round 612 live OR entry rescue; the roll-back switch is set in .env and the service restarted, never a one-click toggle",
 }
 

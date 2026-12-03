@@ -699,6 +699,10 @@ SIZE_STACK_SKIP_MIN_PENALTIES = max(0, int(_og_float("SIZE_STACK_SKIP_MIN_PENALT
 # no opinion counts as a pass. A refusal that was out-voted shrinks the size (x ENTRY_GATE_OR_PEN_PER_REFUSAL per refused gate, as one soft size penalty "or_gate").
 # Hard gates (cash, risk cap, cost model, stop, VIX, calendar, setup window) are untouched. off = the old AND behaviour. See entry_engine/gate_or.py.
 ENTRY_GATE_OR_MODE = ((os.getenv("ENTRY_GATE_OR_MODE") or "").strip() or "live").lower()
+# Round 714 (E736): a Real-Trade-only switch. RT_ENTRY_GATE_OR_MODE=live|off decides the OR group for Real Trade alone; empty / unset / junk = follow ENTRY_GATE_OR_MODE (so nothing changes
+# until you set it). Position Stocks keeps reading ENTRY_GATE_OR_MODE only, so "off" here stops the OR group in Real Trade while Position Stocks keeps it.
+_rtm = (os.getenv("RT_ENTRY_GATE_OR_MODE") or "").strip().lower()
+RT_ENTRY_GATE_OR_MODE = _rtm if _rtm in ("live", "off") else ""
 ENTRY_GATE_OR_GROUP = (os.getenv("ENTRY_GATE_OR_GROUP") or "").strip() or "order_flow,structure,time_machine"
 ENTRY_GATE_OR_MIN_PASS = max(1, int(_og_float("ENTRY_GATE_OR_MIN_PASS", 1)))
 ENTRY_GATE_OR_PEN_PER_REFUSAL = max(0.3, min(1.0, _og_float("ENTRY_GATE_OR_PEN_PER_REFUSAL", 0.80)))
@@ -2014,6 +2018,7 @@ def _sw_mode(name: str, default: str) -> str:
 SWING_MODE = _sw_mode("SWING_MODE", "live")      # E224: ships live. A junk value still falls back to the default; set SWING_MODE=shadow/off to stop buying
 SWING_LIVE_REAL_ENABLED = _bs_bool("SWING_LIVE_REAL_ENABLED", "true")      # E233: ships true = live trades DEMO and REAL (set false for DEMO only). Wiring problems still refuse entries
 SWING_MAX_TRADE_VALUE = max(0.0, _bs_float("SWING_MAX_TRADE_VALUE", 20000.0))   # Rs per swing position (the S2 replay's default size; costs fall with size)
+SWING_MIN_TRADE_VALUE = max(0.0, _bs_float("SWING_MIN_TRADE_VALUE", 8000.0))   # Round 714 (E736): Rs. A swing buy whose size (qty x limit) is under this is skipped ("below minimum swing value"): the flat DP fee on a carried sale is a big share of a small position (INDORAMA, Rs 2.7k: gross loss 145, cost 20.5 = 14%). 0 = off
 SWING_MAX_POSITIONS = max(0, _bs_int("SWING_MAX_POSITIONS", 3))   # E276 round 69: 3 (was 2), raised with SWING_PICKS_PER_DAY when the general cap went 3 -> 5; the 40 % exposure cap, one per sector and the shared heat limit still bind
 SWING_MAX_EXPOSURE_PCT = max(0.0, _bs_float("SWING_MAX_EXPOSURE_PCT", 40.0))   # all swing positions together, % of equity
 SWING_MAX_PER_SECTOR = max(1, _bs_int("SWING_MAX_PER_SECTOR", 1))

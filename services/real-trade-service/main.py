@@ -3136,7 +3136,7 @@ def swing_status(admin: Optional[str] = Depends(require_admin), db: Session = De
         from swing.repo import SqlRepo
         repo = SqlRepo(db)
         scan = repo.latest_run("scan", ok_only=False)
-        out = {"mode": config.SWING_MODE, "live_real_enabled": bool(config.SWING_LIVE_REAL_ENABLED), "max_trade_value": config.SWING_MAX_TRADE_VALUE,
+        out = {"mode": config.SWING_MODE, "live_real_enabled": bool(config.SWING_LIVE_REAL_ENABLED), "max_trade_value": config.SWING_MAX_TRADE_VALUE, "min_trade_value": config.SWING_MIN_TRADE_VALUE,
                "max_positions": config.SWING_MAX_POSITIONS, "max_hold_days": config.SWING_MAX_HOLD_DAYS,
                "universe_size": len(_se.universe_symbols()), "universe_source": _se.universe_source(), "scan": {k: (scan or {}).get(k) for k in ("day", "ok", "summary")}, "scan_universe": ((_se.latest_scan(repo) or {}).get("universe")), "runtime": _se.runtime_state(),
                "shadow": _se.report(repo, "SHADOW"), "pause": {}, "open_positions": []}

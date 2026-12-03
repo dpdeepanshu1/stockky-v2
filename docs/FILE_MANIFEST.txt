@@ -1860,6 +1860,7 @@ services/notification-scheduler-service/scheduler/Dockerfile
 services/notification-scheduler-service/scheduler/env_util.py
 services/notification-scheduler-service/scheduler/fundamentals_batch.py
 services/notification-scheduler-service/scheduler/governance_check.py
+services/notification-scheduler-service/scheduler/kira_push.py
 services/notification-scheduler-service/scheduler/main.py
 services/notification-scheduler-service/scheduler/overnight_orchestrator.py
 services/notification-scheduler-service/scheduler/pattern_alerts.py
@@ -1878,6 +1879,7 @@ services/notification-scheduler-service/tests/test_e504_env_util_subapps.py
 services/notification-scheduler-service/tests/test_e505_call_time_env_reads.py
 services/notification-scheduler-service/tests/test_e506_range_checked_env_settings.py
 services/notification-scheduler-service/tests/test_e51_control_routes.py
+services/notification-scheduler-service/tests/test_e738_kira_push.py
 services/notification-scheduler-service/tests/test_env_url_blank_fallback.py
 services/notification-scheduler-service/tests/test_pattern_alerts.py
 services/notification-scheduler-service/tests/test_rate_limiter_env.py
@@ -2586,6 +2588,8 @@ services/real-trade-service/exit_engine/swing_momentum.py
 services/real-trade-service/exit_engine/tape_exit.py
 services/real-trade-service/intraday_eligibility.py
 services/real-trade-service/journal_notes.py
+services/real-trade-service/kira_router.py
+services/real-trade-service/kira_view.py
 services/real-trade-service/log_retention.py
 services/real-trade-service/main.py
 services/real-trade-service/manual_engine.py
@@ -2847,6 +2851,7 @@ services/real-trade-service/tests/test_e505_call_time_env_reads.py
 services/real-trade-service/tests/test_e506_range_checked_env_settings.py
 services/real-trade-service/tests/test_e507_local_env_helpers_use_env_util.py
 services/real-trade-service/tests/test_e511_expire_commits_before_lock_release.py
+services/real-trade-service/tests/test_e738_kira_readonly.py
 services/real-trade-service/tests/test_e75_journal_notes.py
 services/real-trade-service/tests/test_e_structure_obs_write_behind.py
 services/real-trade-service/tests/test_entry_evaluate_mode.py

@@ -1,3 +1,11 @@
+## 3 Dec 2026 - Round 718 (E738): read-only KIRA link (`/realtrade/kira/*`) and a signed copy of watchlist alerts
+
+ * **New (`real-trade-service/kira_router.py`, `kira_view.py`; mounted in `main.py`):** GET-only `/kira/health`, `portfolio` (REAL open positions), `quote`, `watchlist`, `signals` (stored Hot Picks, 24 h). Auth is the header `x-kira-key` = `KIRA_READ_KEY` (32+ characters, 30 calls a minute); unset = 503. Database SELECT only. `portfolio` deliberately does not reuse `list_positions`, whose REAL path reconciles with Dhan and writes. A position with no live price shows ltp / pnl / total as null.
+ * **New (`notification-scheduler-service/scheduler/kira_push.py`):** after `watchlist_moves` / `pattern_alerts` send their alert, an HMAC-signed copy goes to `KIRA_HOOK_URL` (`STOCK_WEBHOOK_SECRET`). Either blank = off. One attempt, no retry; a failure never affects Stockky's own alert.
+ * **nginx / compose / env examples:** `/realtrade/kira/` has its own location (1 r/s per IP, burst 10, GET only); three new variables.
+ * **No trading change:** no order, exit, risk, size or gate code touched. Needs a rebuild of real-trade-service and notification-scheduler-service, and the host nginx config installed again.
+ * **Tests:** `real-trade-service/tests/test_e738_kira_readonly.py`, `notification-scheduler-service/tests/test_e738_kira_push.py`. Not run here: the real FastAPI routes, the database read, nginx, a real push (no FastAPI / SQLAlchemy in the sandbox).
+
 ## 3 Dec 2026 - Round 717 (E737): Real Trade split by entry trigger, OR lines saved to disk by gates_daily.sh, --or-split reads them (scripts only, no service code)
 
  * **Found (3-day report, 1-3 Dec):** (1) Real Trade 19 trades, net -222; without the INDORAMA swing (-166) 18 trades, net -56. The 6 failed-entry exits (-79) all show a no-setup trigger (BUY NOW / PREPARE TO BUY), but the other 12 non-swing trades (net +23) had no label in the report, so "are the failures the no-setup entries?" could not be answered. (2) `--or-split` printed 0 OR lines for both services twice: both containers had been recreated that afternoon and `docker compose logs` starts empty after a recreate; nothing was saved anywhere.

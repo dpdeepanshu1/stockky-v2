@@ -182,6 +182,15 @@ def send(title: str, message: str) -> bool:
         return False
 
 
+def push_kira(title: str, message: str, now: datetime) -> None:
+    """E738: signed copy of a sent alert to the KIRA assistant (kira_push.py). Off without its env; never affects this alert."""
+    try:
+        from kira_push import push_to_kira
+        push_to_kira({"type": "alert", "title": title, "message": message, "as_of": now.isoformat(timespec="seconds")})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("watchlist_moves: KIRA push skipped: %s", type(e).__name__)
+
+
 def run_once(dry_run: bool = False, now: Optional[datetime] = None) -> Dict[str, Any]:
     """Record baselines, find moves and send (or with dry_run only list) one message. Never raises."""
     now = now or datetime.now(IST)
@@ -214,6 +223,8 @@ def run_once(dry_run: bool = False, now: Optional[datetime] = None) -> Dict[str,
                     new_state[s]["alerted"] = old[s].get("alerted")
         else:
             res["sent"] = bool(msg)
+            if msg:
+                push_kira(msg["title"], msg["message"], now)
             for a in alerts:
                 if a["symbol"] in new_state:
                     new_state[a["symbol"]]["alerted"] = a["side"]

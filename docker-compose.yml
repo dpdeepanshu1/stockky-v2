@@ -216,6 +216,9 @@ services:
       # blank = the scheduler's /control routes answer 503 (fail closed). Overrides persist in /data/control on the volume below.
       SCHEDULER_CONTROL_KEY: ${SCHEDULER_CONTROL_KEY:-}
       CONTROL_DIR: /data/control
+      # E738: signed copy of watchlist alerts to the KIRA assistant. Either one blank = off.
+      KIRA_HOOK_URL: ${KIRA_HOOK_URL:-}
+      STOCK_WEBHOOK_SECRET: ${STOCK_WEBHOOK_SECRET:-}
     volumes:
       - ${ORACLE_WALLET_HOST_DIR:-./oracle_wallet}:/oracle_wallet:ro
       - ./data/scheduler-state:/data
@@ -350,6 +353,8 @@ services:
     env_file:
       - .env
     environment:
+      # E738: read-only /kira/* routes. Blank or under 32 characters = they answer 503.
+      KIRA_READ_KEY: ${KIRA_READ_KEY:-}
       API_GATEWAY_URL: http://api-gateway:8000
       MARKET_DATA_URL: http://market-data-service:8001
       EVENT_URL: http://analysis-intelligence-service:8000/event

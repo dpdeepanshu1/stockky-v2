@@ -193,6 +193,15 @@ def send(title: str, message: str) -> bool:
         return False
 
 
+def push_kira(title: str, message: str, now: datetime) -> None:
+    """E738: signed copy of a sent digest to the KIRA assistant (kira_push.py). Off without its env; never affects this digest."""
+    try:
+        from kira_push import push_to_kira
+        push_to_kira({"type": "signal", "title": title, "message": message, "as_of": now.isoformat(timespec="seconds")})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("pattern_alerts: KIRA push skipped: %s", type(e).__name__)
+
+
 def run_once(dry_run: bool = False, now: Optional[datetime] = None) -> Dict[str, Any]:
     """Scan the watchlist and send (or, with dry_run, only list) today's digest. Never raises."""
     now = now or datetime.now(IST)
@@ -226,6 +235,7 @@ def run_once(dry_run: bool = False, now: Optional[datetime] = None) -> Dict[str,
                     state[ev["id"]] = today.isoformat()
                 save_state(state, today)
                 res["sent"] = True
+                push_kira(digest["title"], digest["message"], now)
             else:
                 res["error"] = "notification service did not accept the digest (will retry on the next run)"
         res["ok"] = res["error"] is None

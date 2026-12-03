@@ -66,6 +66,19 @@ def _get(row: dict, *keys, default=None):
     return default
 
 
+def _reject_reason_text(reason, code, broker_row=None) -> str:
+    """Round 714 (E736): the broker's own words for a dead order, ready to append to a log line / event note: ' | broker reason: <text> [<code>]'.
+    A dead order whose row carries no reason text says so and lists the row's field names once, so the next time the text can be found (INDORAMA, 3 Dec 2026: three
+    SELL rejects, the reason was written nowhere). Plain string work only (no try / except: nothing here can raise); empty string only when there is nothing to say."""
+    if reason:
+        return f" | broker reason: {str(reason)[:200]}" + (f" [{code}]" if code else "")
+    if code:
+        return f" | broker reason code: [{code}] (no text)"
+    if isinstance(broker_row, dict) and broker_row:
+        return " | broker reason: none in the order row (fields: " + ",".join(sorted(str(k) for k in broker_row)[:40]) + ")"
+    return ""
+
+
 def _usable_price(v) -> bool:
     """E324: True only for a finite price above zero. Dhan's order book can show averageTradedPrice as 0
     for an order that has not traded (a present field, not a missing one), and a bad feed can send NaN.
@@ -657,7 +670,7 @@ async def reconcile_real_orders(db: Session) -> dict:
                     if dead_position is not None:
                         _restore_orphaned_position(
                             db, dead_position,
-                            f"SELL order {order.dhan_order_id} came back {status.lower()} with zero fill",
+                            f"SELL order {order.dhan_order_id} came back {status.lower()} with zero fill" + _reject_reason_text(rejection_reason, rejection_code, broker_row),
                         )
                         tally["positions_unstuck"] += 1
                         await _track_exit_failure_and_maybe_alert(
@@ -665,6 +678,9 @@ async def reconcile_real_orders(db: Session) -> dict:
                             rejection_reason=rejection_reason, rejection_code=rejection_code,
                         )
                 dead_status = "REJECTED" if status == "REJECTED" else ("EXPIRED" if status == "EXPIRED" else "CANCELLED")
+                if order.side == "SELL":      # round 714 (E736): every dead SELL logs the broker's reason (or that the row had none)
+                    logger.warning("reconcile: SELL %s order %s %s is %s%s", order.symbol, order.dhan_order_id, order.exit_reason or "-", status,
+                                   _reject_reason_text(rejection_reason, rejection_code, broker_row) or " | broker reason: unavailable")
                 order.status = dead_status
                 # BUG FIX (2026-09-18, user-reported: a manually-placed BUY on a
                 # T2T/ASM-restricted symbol — e.g. product_type=INTRADAY — got

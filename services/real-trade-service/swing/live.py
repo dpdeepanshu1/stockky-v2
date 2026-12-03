@@ -368,6 +368,10 @@ async def entries(db: Any, repo: Any, mode: str, gate_armed: bool) -> Dict[str, 
             if qty < 1:
                 skip("no room: size / exposure cap")
                 continue
+            _minv = float(_cfg("SWING_MIN_TRADE_VALUE", 8000.0))      # round 714 (E736): a swing position too small to pay its flat DP fee is not bought
+            if lane.below_min_value(qty, limit, _minv):
+                skip(f"below minimum swing value: {qty} x {limit:.2f} = Rs {qty * limit:,.0f} < Rs {_minv:,.0f}")
+                continue
             tgt = learned_target.target_px_for(db, limit, sp) if bool(_cfg("SWING_LEARNED_TARGET_ENABLED", True)) else None      # E285 round 91: None until the ledger has the trades (cached read, run inline: the session is not thread-safe)
             req = SimpleNamespace(symbol=sym, side="BUY", qty=qty, order_type="LIMIT", product_type="CNC", limit_price=limit, stop_price=stop,
                                   target_price=None, position_id=None)

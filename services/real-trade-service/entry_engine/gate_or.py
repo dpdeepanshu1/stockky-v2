@@ -22,6 +22,10 @@ _stats = {"checked": 0, "all_passed": 0, "outvoted": 0, "blocked": 0}
 
 
 def mode() -> str:
+    """Round 714 (E736): RT_ENTRY_GATE_OR_MODE (live | off) wins for Real Trade when set; empty = follow ENTRY_GATE_OR_MODE (shared with Position Stocks)."""
+    own = str(getattr(config, "RT_ENTRY_GATE_OR_MODE", "") or "").strip().lower()
+    if own in ("live", "off"):
+        return own
     m = str(getattr(config, "ENTRY_GATE_OR_MODE", "live") or "live").strip().lower()
     return m if m in ("live", "off") else "live"
 

@@ -21,6 +21,8 @@ import csv
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -52,14 +54,14 @@ def num(v: Any) -> Optional[float]:
         return None
 
 
-def _row(service: str, tid: Any, sym: Any, opened: Any, closed: Any, pnl: Any, ret: Any, reason: Any, qty: Any = None, origin: str = "system", ret_basis: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def _row(service: str, tid: Any, sym: Any, opened: Any, closed: Any, pnl: Any, ret: Any, reason: Any, qty: Any = None, origin: str = "system", ret_basis: Optional[str] = None, swing: bool = False, setup: Any = None) -> Optional[Dict[str, Any]]:
     o, c = parse_ts(opened), parse_ts(closed)
     p = num(pnl)
     if o is None or c is None or p is None:
         return None
     o, c = o.astimezone(IST), c.astimezone(IST)
     return {"service": service, "id": tid, "symbol": str(sym or "?"), "entry": o, "exit": c, "day": c.date().isoformat(),
-            "held_min": max(0.0, (c - o).total_seconds() / 60.0), "pnl": p, "ret": num(ret), "reason": str(reason or "-"), "qty": num(qty), "origin": origin, "ret_basis": ret_basis}
+            "held_min": max(0.0, (c - o).total_seconds() / 60.0), "pnl": p, "ret": num(ret), "reason": str(reason or "-"), "qty": num(qty), "origin": origin, "ret_basis": ret_basis, "swing": bool(swing), "setup": setup}
 
 
 def is_unbooked(r: Dict[str, Any]) -> bool:
@@ -89,8 +91,12 @@ def rows_from_rt(doc: Any, origin: str = "all", drops: Optional[Dict[str, int]] 
                 drops["unbooked"] = drops.get("unbooked", 0) + 1
             continue
         pnl = r.get("net_pnl") if r.get("net_pnl") is not None else r.get("gross_pnl")
+        # round 714 (E736): the swing lane (E132) holds positions overnight on purpose; mark its trades so one carried position does not read as an intraday day.
+        # `setup` is the records feed's setup stamp (None = the entry carried no matched setup, or an import): the failed-entry table shows it.
+        _sw = (str(r.get("source_tab") or "").lower() == "swing"
+               or str(r.get("decision_label") or r.get("entry_decision_label") or "").upper() == "SWING_MOMENTUM")
         x = _row("real-trade", r.get("position_id"), r.get("symbol"), r.get("opened_at"), r.get("closed_at"), pnl, r.get("return_pct"), r.get("exit_reason"),
-                 r.get("quantity"), og, r.get("return_basis"))
+                 r.get("quantity"), og, r.get("return_basis"), _sw, r.get("setup"))
         if x:
             out.append(x)
         elif drops is not None:
@@ -230,9 +236,9 @@ def failed_entry_section(rows: List[Dict[str, Any]], cuts: tuple = ("09:20", "09
     def mins(r): return r["entry"].hour * 60 + r["entry"].minute
     c1, c2 = (int(x[:2]) * 60 + int(x[3:5]) for x in cuts)
     L = ["", "=" * 100, "FAILED-ENTRY EXITS (entry time against the 09:20 / 09:45 cuts)", "=" * 100]
-    L.append(f"  {'service':<16}{'symbol':<14}{'entry':>6}{'exit':>7}{'held':>7}{'P&L':>10}")
+    L.append(f"  {'service':<16}{'symbol':<14}{'entry':>6}{'exit':>7}{'held':>7}{'P&L':>10}  setup")
     for r in sorted(fe, key=lambda r: r["entry"]):
-        L.append(f"  {r['service']:<16}{r['symbol']:<14}{r['entry'].strftime('%H:%M'):>6}{r['exit'].strftime('%H:%M'):>7}{fmt_hold(r['held_min']):>7}{money(r['pnl']):>10}")
+        L.append(f"  {r['service']:<16}{r['symbol']:<14}{r['entry'].strftime('%H:%M'):>6}{r['exit'].strftime('%H:%M'):>7}{fmt_hold(r['held_min']):>7}{money(r['pnl']):>10}  {setup_word(r)}")   # round 714: matched setup or none
     buckets = (("before " + cuts[0], lambda m: m < c1), (f"{cuts[0]} to {cuts[1]}", lambda m: c1 <= m < c2), ("from " + cuts[1], lambda m: m >= c2))
     L.append("")
     for name, f in buckets:
@@ -244,7 +250,72 @@ def failed_entry_section(rows: List[Dict[str, Any]], cuts: tuple = ("09:20", "09
     return L
 
 
-def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: Optional[List[str]] = None) -> str:
+def is_swing_row(r: Dict[str, Any]) -> bool:
+    """Round 714 (E736): a swing-lane trade (labelled by the records feed), or any Real Trade position that was carried past its entry day (the lane's overnight hold)."""
+    if r.get("swing"):
+        return True
+    return r.get("service") == "real-trade" and r["entry"].date() != r["exit"].date()
+
+
+def setup_word(r: Dict[str, Any]) -> str:
+    """Round 714 (E736): 'matched <id>' when the Real Trade record carries a setup stamp, 'no setup' when it has none, '-' for a service that does not send one."""
+    if r.get("service") != "real-trade":
+        return "-"
+    st = r.get("setup")
+    if isinstance(st, dict) and st:
+        return "matched " + str(st.get("id") or st.get("trigger") or "setup")[:18]
+    return "no setup"
+
+
+_OR_PATTERNS = {"real-trade": re.compile(r"REAL (\S+) ENTRY_GATE_OR"), "position-stocks": re.compile(r"entry: (\S+) ENTRY_GATE_OR")}
+
+
+def or_symbols_from_logs(texts: Dict[str, str]) -> Dict[str, set]:
+    """Round 714 (E736): {service: {symbols}} that logged an ENTRY_GATE_OR line (the round 709 OR group let them pass although a gate refused) in the given log text."""
+    out: Dict[str, set] = {}
+    for svc, pat in _OR_PATTERNS.items():
+        out[svc] = set(pat.findall(texts.get(svc, "") or ""))
+    return out
+
+
+def read_or_logs(hours: int, cwd: Optional[str] = None, run=subprocess.run) -> Dict[str, str]:
+    """docker compose logs of both services for the last `hours` hours. Raises on failure so the caller can say so in a NOTE; never guesses."""
+    texts: Dict[str, str] = {}
+    for svc, name in (("real-trade", "real-trade-service"), ("position-stocks", "position-stocks-service")):
+        p = run(["docker", "compose", "logs", "--since", f"{max(1, int(hours))}h", name], capture_output=True, text=True, timeout=90, cwd=cwd)
+        if p.returncode != 0:
+            raise RuntimeError(f"docker compose logs {name} failed: {(p.stderr or '').strip()[:120]}")
+        texts[svc] = (p.stdout or "") + (p.stderr or "")
+    return texts
+
+
+def or_split_section(rows: List[Dict[str, Any]], or_syms: Dict[str, set]) -> List[str]:
+    """Round 714 (E736): the closed trades split into 'passed the OR group at least once in the log window' and 'did not', per service, swing trades left out (they do not use the group).
+    An OR line means the NAME passed the group at some point, not that this exact entry did: read it as a pointer, not as proof."""
+    base = [r for r in rows if not is_swing_row(r)]
+    if not base:
+        return []
+    def has(r): return r["symbol"] in or_syms.get(r["service"], set())
+    L = ["", "=" * 100, "OR GROUP SPLIT (round 709 group: order_flow / structure / time_machine; swing trades left out)", "=" * 100]
+    L.append(f"  {'service':<16}{'group':<22}{'trades':>7}{'win %':>8}{'net P&L':>10}")
+    for svc in sorted({r["service"] for r in base}):
+        for name, f in (("OR line seen", has), ("no OR line", lambda r: not has(r))):
+            b = [r for r in base if r["service"] == svc and f(r)]
+            if not b:
+                continue
+            st = stats(b)
+            L.append(f"  {svc:<16}{name:<22}{st['n']:>7}{st['win_pct']:>8}{money(st['net']):>10}")
+    a, b = [r for r in base if has(r)], [r for r in base if not has(r)]
+    L.append(f"  {'ALL':<16}{'OR line seen':<22}{len(a):>7}{(stats(a)['win_pct'] if a else '-'):>8}{money(sum(r['pnl'] for r in a)):>10}")
+    L.append(f"  {'ALL':<16}{'no OR line':<22}{len(b):>7}{(stats(b)['win_pct'] if b else '-'):>8}{money(sum(r['pnl'] for r in b)):>10}")
+    fe = [r for r in base if is_failed_entry(r["reason"])]
+    if fe:
+        L.append("  failed-entry exits: " + ", ".join(f"{r['symbol']} {r['entry'].strftime('%H:%M')} {money(r['pnl'])} ({'OR line' if has(r) else 'no OR line'})" for r in sorted(fe, key=lambda r: r["entry"])))
+    L.append("  (an OR line = the name passed the OR group at least once in the log window, not proof that this exact entry did)")
+    return L
+
+
+def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: Optional[List[str]] = None, or_syms: Optional[Dict[str, set]] = None) -> str:
     rows = sorted(rows, key=lambda r: (r["exit"], r["entry"]))
     L: List[str] = ["DAILY TRADE REPORT - entry / exit time and profit / loss (IST)", f"generated {datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}   window: last {days} day(s)"]
     L += header or []
@@ -259,6 +330,10 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
         # service_advice judges system entries only, so the two reports disagree by exactly these rows. Say so, and give the number without them.
         sysr = [r for r in rows if r.get("origin") != "imported"]
         L.append(f"  of the above, {len(imp)} broker-imported trade(s) (net {money(sum(r['pnl'] for r in imp))}); without them: {len(sysr)} trades, net {money(sum(r['pnl'] for r in sysr))}  (service_advice counts system entries only)")
+    sw = [r for r in rows if is_swing_row(r)]
+    if sw:
+        non = [r for r in rows if not is_swing_row(r)]
+        L.append(f"  of the above, {len(sw)} swing / overnight trade(s) (net {money(sum(r['pnl'] for r in sw))}); without them: {len(non)} trades, net {money(sum(r['pnl'] for r in non))}")
     L.append("")
     days_sorted = sorted({r["day"] for r in rows}, reverse=True)
     L.append("=" * 100)
@@ -272,7 +347,7 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
         for r in dr:
             e_day = "" if r["entry"].date() == r["exit"].date() else f" ({r['entry'].strftime('%d %b')})"
             # a gross price move next to a NET P&L can have the opposite sign (no entry fill = no size = no net basis): say so; flag broker-imported rows
-            tag = (" [ret = gross price move, not net]" if r.get("ret_basis") == "gross_price" else "") + (" [imported]" if r.get("origin") == "imported" else "")
+            tag = (" [ret = gross price move, not net]" if r.get("ret_basis") == "gross_price" else "") + (" [imported]" if r.get("origin") == "imported" else "") + (" [SWING]" if is_swing_row(r) else "")
             L.append(f"  {r['service']:<16}{r['symbol']:<14}{r['entry'].strftime('%H:%M'):>6}{r['exit'].strftime('%H:%M'):>7}{fmt_hold(r['held_min']):>7}"
                      f"{money(r['pnl']):>10}{pct(r['ret']):>8}  {r['reason']}{e_day}{tag}")
     L += ["", "=" * 100, "OVER THE WHOLE WINDOW", "=" * 100, ""]
@@ -291,6 +366,9 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
               f"Net without the best trade: {money(tot['net'] - best['pnl'])}", ""]
     _fe = failed_entry_section(rows)
     L += _fe + ([""] if _fe else [])
+    if or_syms is not None:
+        _os = or_split_section(rows, or_syms)
+        L += _os + ([""] if _os else [])
     # plain-words flags, only where there are enough trades
     flags: List[str] = []
     he = group(rows, lambda r: r["entry"].hour)
@@ -351,6 +429,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--min-n", type=int, default=8)
     ap.add_argument("--out", default="")
     ap.add_argument("--csv", default="")
+    ap.add_argument("--or-split", action="store_true", help="round 714: split the closed trades by whether their name logged an ENTRY_GATE_OR line (reads `docker compose logs` of both services; run from the repo root on the VM)")
+    ap.add_argument("--or-hours", type=int, default=0, help="log window for --or-split in hours (default 24 x --days)")
     ap.add_argument("--no-rt", action="store_true")
     ap.add_argument("--no-ps", action="store_true")
     ap.add_argument("--as-of", default="", help="treat this ISO time as 'now' (tests / re-running an old export)")
@@ -393,7 +473,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         if a.out:
             open(a.out, "w", encoding="utf-8").write(text)
         return 1
-    text = build_report(rows, a.days, a.min_n, header)
+    or_syms = None
+    if a.or_split:
+        try:
+            or_syms = or_symbols_from_logs(read_or_logs(a.or_hours or 24 * max(1, a.days), cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        except Exception as e:  # noqa: BLE001
+            header = header + [f"NOTE: OR split skipped ({type(e).__name__}: {e})"]
+    text = build_report(rows, a.days, a.min_n, header, or_syms)
     print(text)
     if a.out:
         open(a.out, "w", encoding="utf-8").write(text)

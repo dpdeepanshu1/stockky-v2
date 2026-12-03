@@ -63,3 +63,7 @@ for g in $GATES; do
 done
 echo; echo "################ structure gate, recorded bars ################"
 docker compose exec -T real-trade-service python - --day "$DAY" --gate structure < scripts/blocked_outcome.py 2>&1
+# round 714 (E736): the risk engine's own rejections (entry cap max_entries_per_day, cash, loss-streak pause, position cap ...) are WAIT rows with no gate tag, so no loop above shows them
+# (1 Dec 2026: the biggest blocker of the afternoon was the entry cap, and this read never listed it). Read-only, from trade_risk_events.
+echo; echo "################ risk engine rejections  day $DAY ################"
+docker compose exec -T real-trade-service python - --day "$DAY" < scripts/risk_rejections.py 2>&1

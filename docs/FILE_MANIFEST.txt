@@ -585,6 +585,7 @@ scripts/regime_shadow_report.py
 scripts/requirements_cross_baseline.json
 scripts/resilience_check.py
 scripts/retire_legacy_board.py
+scripts/risk_rejections.py
 scripts/robustness.py
 scripts/rt_candidate_outcomes_job.py
 scripts/run_6m.sh
@@ -689,6 +690,7 @@ scripts/test_round582_exit_slippage_stops.py
 scripts/test_round583_robustness_median.py
 scripts/test_round587_lifespan_services.py
 scripts/test_round588_gitignore.py
+scripts/test_round714_report_and_risk.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
 scripts/test_short_exit_paths.py
@@ -3069,6 +3071,7 @@ services/real-trade-service/tests/test_round695_charges_cumulative_offload.py
 services/real-trade-service/tests/test_round709_gate_or.py
 services/real-trade-service/tests/test_round711_no_setup_default.py
 services/real-trade-service/tests/test_round712_gate_or_entry.py
+services/real-trade-service/tests/test_round714_swing_min_or_switch_reject_reason.py
 services/real-trade-service/tests/test_rt_circuit_breaker.py
 services/real-trade-service/tests/test_rt_entry_helpers.py
 services/real-trade-service/tests/test_rt_reconcile.py

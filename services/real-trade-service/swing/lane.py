@@ -103,6 +103,17 @@ def entry_qty(price: Any, max_trade_value: float, equity: float, max_exposure_pc
     return int(room // p)
 
 
+def below_min_value(qty: Any, price: Any, min_value: Any) -> bool:
+    """Round 714 (E736): True when a swing buy of `qty` shares at `price` is worth less than `min_value` rupees (0 / blank / bad value = the guard is off, never True).
+    A carried CNC sale pays a flat DP fee, so a small position is eaten by costs; the entry skips it instead of buying a dust-size swing."""
+    mv, q, p = _f(min_value), _f(qty), _f(price)
+    if mv is None or mv <= 0:
+        return False
+    if q is None or p is None or q <= 0 or p <= 0:
+        return False
+    return q * p < mv
+
+
 def entry_slots(max_positions: int, open_swing: int, picks_per_day: int) -> int:
     """New swing entries allowed this morning."""
     return max(0, min(int(max_positions) - int(open_swing), int(picks_per_day)))

@@ -690,6 +690,7 @@ scripts/test_round582_exit_slippage_stops.py
 scripts/test_round583_robustness_median.py
 scripts/test_round587_lifespan_services.py
 scripts/test_round588_gitignore.py
+scripts/test_round702_weekend_guard.py
 scripts/test_round714_report_and_risk.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
@@ -2417,6 +2418,11 @@ services/position-stocks-service/tests/test_round660_universe_filter.py
 services/position-stocks-service/tests/test_round661_backfill_caps.py
 services/position-stocks-service/tests/test_round675_midday_size.py
 services/position-stocks-service/tests/test_round694_catalog_no_duplicate_keys.py
+services/position-stocks-service/tests/test_round697_tech_score_policy_gate.py
+services/position-stocks-service/tests/test_round698_priority_min_bars.py
+services/position-stocks-service/tests/test_round699_bar_store_protect_noted.py
+services/position-stocks-service/tests/test_round700_short_entered_baseline.py
+services/position-stocks-service/tests/test_round701_entered_skipped_filters.py
 services/position-stocks-service/tests/test_round709_gate_or.py
 services/position-stocks-service/tests/test_round711_no_setup_default.py
 services/position-stocks-service/tests/test_round713_gate_or_entry.py

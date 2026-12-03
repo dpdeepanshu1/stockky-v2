@@ -46,12 +46,13 @@ def test_report_marks_swing_and_gives_the_number_without_it():
 
 
 def test_failed_entry_table_shows_the_setup():
-    assert d.setup_word({"service": "real-trade", "setup": None}) == "no setup"
+    assert d.setup_word({"service": "real-trade", "setup": None}) == "no stamp"
     assert d.setup_word({"service": "real-trade", "setup": {"id": "orb_break"}}) == "matched orb_break"
+    assert d.setup_word({"service": "real-trade", "setup": {"id": "LEGACY_SHORTLIST", "trigger": "BUY NOW (no setup)"}}) == "trigger: BUY NOW (no setup)"
     assert d.setup_word({"service": "position-stocks", "setup": None}) == "-"
     txt = d.build_report(_rows(), 2, 8, [])
     sec = txt.split("FAILED-ENTRY EXITS")[1].split("OVER")[0]
-    assert "no setup" in sec and "matched pullback_vwap" in sec
+    assert "no stamp" in sec and "matched pullback_vwap" in sec
 
 
 def test_or_symbols_from_logs_both_formats():
@@ -110,6 +111,13 @@ def test_gate_rule_summary_ignores_the_risk_section():
     risk = ("\n################ risk engine rejections  day 2026-12-02 ################\nRISK-ENGINE REJECTIONS  day 2026-12-02  mode REAL  (3 rejected of 9 checks)\n\n"
             "check                          rejected  symbols  first   last\nmax_entries_per_day                 111       25  13:31  15:10\ncash_available_cap                   25        9  10:02  14:40\n")
     assert len(g.parse(base + risk)) == len(g.parse(base)) == 1
+
+
+
+def test_or_split_warns_when_a_service_has_no_or_line_at_all():
+    txt = "\n".join(d.or_split_section(_rows(), {"real-trade": set(), "position-stocks": {"PPP"}}))
+    assert "no ENTRY_GATE_OR line at all in the real-trade log window" in txt
+    assert "no ENTRY_GATE_OR line at all in the position-stocks" not in txt
 
 
 if __name__ == "__main__":

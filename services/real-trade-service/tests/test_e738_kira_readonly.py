@@ -54,7 +54,7 @@ def test_router_is_get_only_and_touches_nothing_that_trades_or_writes():
     assert verbs == {"get"}
     assert not attrs & {"commit", "add", "add_all", "delete", "merge", "flush", "execute", "update", "post", "put", "patch"}
     assert imported <= {"__future__", "logging", "httpx", "fastapi", "starlette.concurrency", "config", "kira_view", "models", "db",
-                        "market_feed.feed"}
+                        "market_feed.feed", "os"}
 
 
 def test_main_mounts_the_router():
@@ -86,3 +86,32 @@ def test_http_status_codes(monkeypatch):
     body = c.get("/kira/portfolio", headers=h).json()
     assert body["total_pnl"] == 2.0 and body["as_of"]
     assert c.get("/kira/quote?symbol=a%20b", headers=h).status_code == 422
+
+
+def test_quotes_are_filtered_and_carry_their_own_age():
+    cache = {"age_sec": 20, "meta": {"quote_ts": {"AAA": 1000.0}},
+             "quotes": {"AAA": {"price": 10.5, "previous_close": 10, "day_change_pct": 5.0}, "BBB.NS": {"price": 7}, "ZZZ": {"price": 1}}}
+    v = kira_view.quotes_view(cache, ["AAA", "BBB", "CCC"], now_ts=1600.0)
+    assert v["quotes"]["AAA"] == {"ltp": 10.5, "previous_close": 10.0, "change_pct": 5.0, "age_sec": 600}
+    assert v["quotes"]["BBB"]["age_sec"] == 20.0 and v["missing"] == ["CCC"] and "ZZZ" not in v["quotes"]
+    assert kira_view.parse_symbols("tcs, M&M,tcs") == ["TCS", "M&M"]
+    assert kira_view.parse_symbols("") is None and kira_view.parse_symbols("A,b c") is None
+    assert kira_view.parse_symbols(",".join(f"S{i}" for i in range(101))) is None
+
+
+def test_today_totals_and_ist_day_start():
+    from datetime import datetime, timezone
+    assert kira_view.ist_day_start_utc(datetime(2026, 12, 3, 20, 0, tzinfo=timezone.utc)) == datetime(2026, 12, 3, 18, 30)
+    rows = [{"symbol": "A", "realized_pnl": 50.0, "net_realized_pnl": 40.0}, {"symbol": "B", "realized_pnl": -20.0, "net_realized_pnl": None}]
+    v = kira_view.today_view(rows)
+    assert (v["closed"], v["gross_pnl"], v["net_pnl"], v["winners"], v["losers"]) == (2, 30.0, None, 1, 1)
+    assert kira_view.today_view([])["net_pnl"] == 0
+
+
+def test_position_stocks_open_rows_only():
+    v = kira_view.position_stocks_view([
+        {"symbol": "A", "status": "OPEN", "quantity": 3, "entry_price": 10.0, "current_price": 11.0, "unrealized_pnl": 3.0, "side": "LONG"},
+        {"symbol": "B", "status": "CLOSED"}, "junk"])
+    assert v["count"] == 1 and v["total_pnl"] == 3.0 and v["positions"][0]["qty"] == 3
+    v = kira_view.position_stocks_view([{"symbol": "C", "status": "EXIT_LEGS_REJECTED", "unrealized_pnl": None}])
+    assert v["total_pnl"] is None and v["price_missing"] == 1

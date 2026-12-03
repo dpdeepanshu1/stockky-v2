@@ -355,6 +355,8 @@ services:
     environment:
       # E738: read-only /kira/* routes. Blank or under 32 characters = they answer 503.
       KIRA_READ_KEY: ${KIRA_READ_KEY:-}
+      # E739: /kira/positionstocks reads position-stocks-service's GET /positions
+      POSITION_STOCKS_URL: http://position-stocks-service:8006
       API_GATEWAY_URL: http://api-gateway:8000
       MARKET_DATA_URL: http://market-data-service:8001
       EVENT_URL: http://analysis-intelligence-service:8000/event

@@ -1,3 +1,9 @@
+## 3 Dec 2026 - Round 719 (E739): more read-only KIRA routes (`today`, `positionstocks`, `quotes`)
+
+ * **New (`real-trade-service/kira_router.py`, `kira_view.py`):** `GET /kira/today` (REAL positions closed since midnight IST, gross / net; partial exits of open positions not counted; no swing or failed-entry split), `GET /kira/positionstocks` (open rows of position-stocks-service `GET /positions`), `GET /kira/quotes?symbols=` (up to 100 symbols out of the gateway bulk cache, each with its own age). Same key, same rate limit, SELECT / GET only.
+ * **Found:** KIRA was asking nginx for `/api/quotes/bulk-cache`, which strips `/api/` and reaches no gateway route; the public path is `/api/data-feed/bulk-cache`. Fixed on the KIRA side; no gateway change.
+ * **No trading change.** Needs a rebuild of real-trade-service. Not run here: the real FastAPI routes, database, services.
+
 ## 3 Dec 2026 - Round 718 (E738): read-only KIRA link (`/realtrade/kira/*`) and a signed copy of watchlist alerts
 
  * **New (`real-trade-service/kira_router.py`, `kira_view.py`; mounted in `main.py`):** GET-only `/kira/health`, `portfolio` (REAL open positions), `quote`, `watchlist`, `signals` (stored Hot Picks, 24 h). Auth is the header `x-kira-key` = `KIRA_READ_KEY` (32+ characters, 30 calls a minute); unset = 503. Database SELECT only. `portfolio` deliberately does not reuse `list_positions`, whose REAL path reconciles with Dhan and writes. A position with no live price shows ltp / pnl / total as null.

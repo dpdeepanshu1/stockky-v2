@@ -258,13 +258,17 @@ def is_swing_row(r: Dict[str, Any]) -> bool:
 
 
 def setup_word(r: Dict[str, Any]) -> str:
-    """Round 714 (E736): 'matched <id>' when the Real Trade record carries a setup stamp, 'no setup' when it has none, '-' for a service that does not send one."""
+    """Round 715: what the Real Trade record's setup stamp says. Real Trade stamps EVERY entry LEGACY_SHORTLIST (it has no setup walk), so the id alone tells nothing:
+    show the stamp's trigger (the shortlist label, e.g. 'BUY NOW (no setup)') instead. '-' for a service that sends no stamp, 'no stamp' when the record has none."""
     if r.get("service") != "real-trade":
         return "-"
     st = r.get("setup")
-    if isinstance(st, dict) and st:
-        return "matched " + str(st.get("id") or st.get("trigger") or "setup")[:18]
-    return "no setup"
+    if not (isinstance(st, dict) and st):
+        return "no stamp"
+    sid, trig = str(st.get("id") or ""), str(st.get("trigger") or "").strip()
+    if sid == "LEGACY_SHORTLIST":
+        return ("trigger: " + trig[:40]) if trig else "legacy shortlist, no trigger"
+    return ("matched " + (sid or trig or "setup"))[:48]
 
 
 _OR_PATTERNS = {"real-trade": re.compile(r"REAL (\S+) ENTRY_GATE_OR"), "position-stocks": re.compile(r"entry: (\S+) ENTRY_GATE_OR")}
@@ -311,6 +315,9 @@ def or_split_section(rows: List[Dict[str, Any]], or_syms: Dict[str, set]) -> Lis
     fe = [r for r in base if is_failed_entry(r["reason"])]
     if fe:
         L.append("  failed-entry exits: " + ", ".join(f"{r['symbol']} {r['entry'].strftime('%H:%M')} {money(r['pnl'])} ({'OR line' if has(r) else 'no OR line'})" for r in sorted(fe, key=lambda r: r["entry"])))
+    for svc in sorted({r["service"] for r in base}):
+        if not or_syms.get(svc):
+            L.append(f"  NOTE: no ENTRY_GATE_OR line at all in the {svc} log window, so its rows above say nothing (logs rotated, container recreated since, or the OR group never fired). Check: docker compose logs --since 72h {svc}-service | grep -c ENTRY_GATE_OR")
     L.append("  (an OR line = the name passed the OR group at least once in the log window, not proof that this exact entry did)")
     return L
 

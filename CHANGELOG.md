@@ -1,3 +1,8 @@
+## 3 Dec 2026 - Round 715: round 714 report fixes after the first real run (setup column, OR split with no log lines)
+
+ * **Found (first `--or-split` run on the VM):** (1) every Real Trade entry is stamped `LEGACY_SHORTLIST` (no setup walk), so the failed-entry `setup` column read `matched LEGACY_SHORTLIST` for all six and separated nothing; (2) the OR split said "no OR line" for every trade, including Position Stocks, which cannot be right: `--force-recreate real-trade-service` had just thrown away that container's old logs, and an empty log window was reported as an answer.
+ * **Change (script only, `scripts/daily_trade_report.py`):** the setup column shows the stamp's trigger (`trigger: BUY NOW (no setup)`), `matched <id>` only for a real setup id, `no stamp` when the record has none; the OR split prints a NOTE with the check command for any service whose log window holds no `ENTRY_GATE_OR` line at all. Test added. No service code, no rebuild.
+
 ## 3 Dec 2026 - Round 714 (E736): swing minimum size, broker reject reason on a dead SELL, risk-rejection read in `gates_daily.sh`, swing / OR split / setup in the daily report, Real Trade only OR switch
 
  * **Why:** the 1-3 Dec read showed (a) INDORAMA, a Rs 2.7k swing position: gross loss 145, cost 20.5 (14%, the flat DP fee), (b) three SELL rejects whose reason was written nowhere, (c) the biggest blocker of 1 Dec (`max_entries_per_day`, 111 of 136 checks after 13:30 IST, cash about 25) was a WAIT row with no gate tag, so `gates_daily.sh` never listed it, (d) one carried swing position distorted an intraday day in `daily_trade_report.py`, and the OR group could only be switched for both services together.

@@ -271,6 +271,35 @@ def setup_word(r: Dict[str, Any]) -> str:
     return ("matched " + (sid or trig or "setup"))[:48]
 
 
+def trigger_key(r: Dict[str, Any]) -> str:
+    """Round 717 (E737): one label per Real Trade entry for the trigger split: the stamp's trigger text (BUY NOW / PREPARE TO BUY ...), 'matched <id>' for a real setup id,
+    'no stamp' when the record has none. Same reading as setup_word, without its 'trigger: ' prefix, so the groups are comparable."""
+    w = setup_word(r)
+    return w[len("trigger: "):] if w.startswith("trigger: ") else w
+
+
+def trigger_split_section(rows: List[Dict[str, Any]]) -> List[str]:
+    """Round 717 (E737): ALL Real Trade trades (swing left out) grouped by entry trigger, with how many of each group ended as a failed entry. Until now the trigger was shown only
+    next to failed entries, so 'were the failures the no-setup entries?' could not be answered: the other trades had no label to compare with. Empty list without Real Trade rows."""
+    base = [r for r in rows if r.get("service") == "real-trade" and not is_swing_row(r)]
+    if not base:
+        return []
+    g: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for r in base:
+        g[trigger_key(r)].append(r)
+    L = ["", "=" * 100, "REAL TRADE BY ENTRY TRIGGER (every trade, swing left out; stamp = entry reason of the record)", "=" * 100]
+    L.append(f"  {'trigger':<30}{'trades':>7}{'win %':>8}{'net P&L':>10}{'failed entry':>14}{'failed net':>12}")
+    for k in sorted(g, key=lambda k: -len(g[k])):
+        b = g[k]
+        st = stats(b)
+        f = [r for r in b if is_failed_entry(r["reason"])]
+        L.append(f"  {k[:29]:<30}{st['n']:>7}{st['win_pct']:>8}{money(st['net']):>10}{len(f):>14}{money(sum(r['pnl'] for r in f)):>12}")
+    st = stats(base)
+    L.append(f"  {'ALL':<30}{st['n']:>7}{st['win_pct']:>8}{money(st['net']):>10}")
+    L.append("  (small groups are noise: read it over several days before moving any rule)")
+    return L
+
+
 _OR_PATTERNS = {"real-trade": re.compile(r"REAL (\S+) ENTRY_GATE_OR"), "position-stocks": re.compile(r"entry: (\S+) ENTRY_GATE_OR")}
 
 
@@ -279,6 +308,38 @@ def or_symbols_from_logs(texts: Dict[str, str]) -> Dict[str, set]:
     out: Dict[str, set] = {}
     for svc, pat in _OR_PATTERNS.items():
         out[svc] = set(pat.findall(texts.get(svc, "") or ""))
+    return out
+
+
+_OR_FILE = re.compile(r"^or_(real-trade|position-stocks)-service_(\d{4}-\d{2}-\d{2})\.txt$")
+
+
+def saved_or_texts(gates_dir: str, since_day: str = "") -> Dict[str, str]:
+    """Round 717 (E737): the ENTRY_GATE_OR lines gates_daily.sh saved to gates_out/or_<service>-service_<day>.txt (docker logs are lost whenever a container is recreated).
+    Only files of `since_day` (YYYY-MM-DD) or later are read. {} entries for services with no file; never raises on a missing directory."""
+    out: Dict[str, str] = {}
+    try:
+        names = sorted(os.listdir(gates_dir))
+    except OSError:
+        return out
+    for n in names:
+        m = _OR_FILE.match(n)
+        if not m or (since_day and m.group(2) < since_day):
+            continue
+        try:
+            with open(os.path.join(gates_dir, n), encoding="utf-8", errors="replace") as fh:
+                out[m.group(1)] = out.get(m.group(1), "") + fh.read() + "\n"
+        except OSError:
+            continue
+    return out
+
+
+def merge_or_texts(*parts: Dict[str, str]) -> Dict[str, str]:
+    """Round 717 (E737): join several {service: log text} maps (live docker logs + saved files)."""
+    out: Dict[str, str] = {}
+    for p in parts:
+        for k, v in (p or {}).items():
+            out[k] = out.get(k, "") + (v or "") + "\n"
     return out
 
 
@@ -317,7 +378,7 @@ def or_split_section(rows: List[Dict[str, Any]], or_syms: Dict[str, set]) -> Lis
         L.append("  failed-entry exits: " + ", ".join(f"{r['symbol']} {r['entry'].strftime('%H:%M')} {money(r['pnl'])} ({'OR line' if has(r) else 'no OR line'})" for r in sorted(fe, key=lambda r: r["entry"])))
     for svc in sorted({r["service"] for r in base}):
         if not or_syms.get(svc):
-            L.append(f"  NOTE: no ENTRY_GATE_OR line at all in the {svc} log window, so its rows above say nothing (logs rotated, container recreated since, or the OR group never fired). Check: docker compose logs --since 72h {svc}-service | grep -c ENTRY_GATE_OR")
+            L.append(f"  NOTE: no ENTRY_GATE_OR line at all in the {svc} log window, so its rows above say nothing (no saved gates_out/or_{svc}-service_<day>.txt either; the container was recreated, or the OR group never fired). Check: ls gates_out/or_* ; docker compose logs --since 72h {svc}-service | grep -c ENTRY_GATE_OR")
     L.append("  (an OR line = the name passed the OR group at least once in the log window, not proof that this exact entry did)")
     return L
 
@@ -376,6 +437,8 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
     if or_syms is not None:
         _os = or_split_section(rows, or_syms)
         L += _os + ([""] if _os else [])
+    _ts = trigger_split_section(rows)
+    L += _ts + ([""] if _ts else [])
     # plain-words flags, only where there are enough trades
     flags: List[str] = []
     he = group(rows, lambda r: r["entry"].hour)
@@ -438,6 +501,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--csv", default="")
     ap.add_argument("--or-split", action="store_true", help="round 714: split the closed trades by whether their name logged an ENTRY_GATE_OR line (reads `docker compose logs` of both services; run from the repo root on the VM)")
     ap.add_argument("--or-hours", type=int, default=0, help="log window for --or-split in hours (default 24 x --days)")
+    ap.add_argument("--or-dir", default="", help="round 717: folder with the OR lines gates_daily.sh saved (default: gates_out next to the scripts folder)")
     ap.add_argument("--no-rt", action="store_true")
     ap.add_argument("--no-ps", action="store_true")
     ap.add_argument("--as-of", default="", help="treat this ISO time as 'now' (tests / re-running an old export)")
@@ -482,10 +546,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     or_syms = None
     if a.or_split:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        live: Dict[str, str] = {}
         try:
-            or_syms = or_symbols_from_logs(read_or_logs(a.or_hours or 24 * max(1, a.days), cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-        except Exception as e:  # noqa: BLE001
-            header = header + [f"NOTE: OR split skipped ({type(e).__name__}: {e})"]
+            live = read_or_logs(a.or_hours or 24 * max(1, a.days), cwd=root)
+        except Exception as e:  # noqa: BLE001 - saved files can still answer
+            header = header + [f"NOTE: docker logs not read for the OR split ({type(e).__name__}: {e}); using the saved files only"]
+        since = (now - timedelta(days=max(1, a.days))).date().isoformat()
+        saved = saved_or_texts(a.or_dir or os.path.join(root, "gates_out"), since)
+        if saved:
+            header = header + [f"NOTE: OR split also uses saved OR lines of: {', '.join(sorted(saved))}"]
+        or_syms = or_symbols_from_logs(merge_or_texts(live, saved))
     text = build_report(rows, a.days, a.min_n, header, or_syms)
     print(text)
     if a.out:

@@ -45,6 +45,27 @@ if [ -z "${GATES_DAILY_INNER:-}" ]; then
   if [ "$DAY" = "$(TZ=Asia/Kolkata date +%F)" ] && [ "$(TZ=Asia/Kolkata date +%H%M)" -lt 1545 ]; then f="gates_out/partial_${DAY}.txt"; fi
   GATES_DAILY_INNER=1 GATES="$GATES" CHUNK="$CHUNK" bash "$SELF" "$DAY" 2>&1 | tee "$f"
   echo; echo "saved: $f"
+  # round 717 (E737): docker logs vanish whenever a container is recreated, so the ENTRY_GATE_OR lines (round 709 OR group) are copied to gates_out/ now, for the report's --or-split.
+  # Only for today (the log window is that IST day, 08:30-16:30); a past day cannot be recovered from logs that are already gone. An empty result writes no file (no file = unknown, not "none").
+  if [ "$DAY" = "$(TZ=Asia/Kolkata date +%F)" ]; then
+    for svc in real-trade-service position-stocks-service; do
+      of="gates_out/or_${svc}_${DAY}.txt"
+      tmp=$(mktemp)
+      logs=$(docker compose logs --no-color --since "${DAY}T03:00:00Z" --until "${DAY}T11:00:00Z" "$svc" 2>&1); rc=$?
+      printf '%s\n' "$logs" | grep ENTRY_GATE_OR > "$tmp"
+      n=$(wc -l < "$tmp")
+      if [ "$rc" -ne 0 ]; then
+        echo "OR lines: could not read the $svc log (docker exit $rc): $(printf '%s' "$logs" | head -c 120)"
+      elif [ "$n" -gt 0 ]; then
+        [ -f "$of" ] && cat "$of" >> "$tmp"
+        sort -u "$tmp" > "$of"
+        echo "OR lines: $(wc -l < "$of") saved in $of ($n read now)"
+      else
+        echo "OR lines: none in the $svc log today (nothing saved: no file means unknown, not zero)"
+      fi
+      rm -f "$tmp"
+    done
+  fi
   if ls gates_out/gates_*.txt >/dev/null 2>&1; then echo; python3 scripts/gate_rule_summary.py; else echo "(no finished session saved yet, so no rule check: run it after 15:45 IST)"; fi
   exit 0
 fi

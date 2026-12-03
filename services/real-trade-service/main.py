@@ -170,6 +170,13 @@ try:  # a bug in the control page must never stop the trading service from booti
 except Exception as _control_err:  # noqa: BLE001
     logging.getLogger(__name__).error("group442: control routes NOT mounted (%s: %s) - the service keeps running without the Calibration page", type(_control_err).__name__, _control_err)
 
+# E738: read-only /kira/* routes for the KIRA assistant (GET only, KIRA_READ_KEY; see kira_router.py).
+try:
+    from kira_router import router as _kira_router
+    app.include_router(_kira_router)
+except Exception as _kira_err:  # noqa: BLE001 - same rule as the control page: never stop the trading service from booting
+    logging.getLogger(__name__).error("E738: KIRA routes NOT mounted (%s: %s)", type(_kira_err).__name__, _kira_err)
+
 
 @_on_startup
 async def _boot_forensics_startup():

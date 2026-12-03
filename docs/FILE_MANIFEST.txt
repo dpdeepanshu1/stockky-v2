@@ -692,6 +692,7 @@ scripts/test_round587_lifespan_services.py
 scripts/test_round588_gitignore.py
 scripts/test_round702_weekend_guard.py
 scripts/test_round714_report_and_risk.py
+scripts/test_round717_trigger_and_or_files.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
 scripts/test_short_exit_paths.py

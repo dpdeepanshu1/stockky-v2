@@ -1,3 +1,90 @@
+## 6 Dec 2026 - Round 730 (E750): eod_review.sh header matches what rounds 724-729 made it do (docs + guard test)
+
+ * **Found:** the usage header still said DAYS is "the trade window" and the default day only skipped weekends; rounds 724-729 changed both (trading-day window ending at DAY 23:59 IST for trades, scorecard and exits; holidays skipped; partial-day flag). Nobody reads a changelog at the prompt, they read the header.
+ * **`scripts/eod_review.sh`:** header text only. **Tests:** `scripts/test_round730_eod_header_doc.py` (3: header wording, stale claim gone, the flags it promises are in the code). Wired into `service-tests.yml`, manifest.
+ * **No behaviour change, no trading change.**
+
+## 6 Dec 2026 - Round 729 (E749): eod_review says so when the day is not finished (script only)
+
+ * **Found:** `gates_daily.sh` saves a read taken before 15:45 IST as `partial_<DAY>.txt` and warns, but the rest of `eod_review.sh` (trades, scorecard, exits) ran on the same unfinished day without a word: open trades are missing and exits late in the day have no +60m price, yet the output reads like a finished review.
+ * **`scripts/eod_review.sh`:** for today's DAY before 15:45 IST it prints a WARNING (stderr) up front and a closing "NOTE: partial day - do not use these numbers for a rule decision" in the summary. A past DAY is never flagged. Test hooks `EOD_TODAY`, `EOD_HHMM`.
+ * **Tests:** `test_eod_review_warns_when_the_day_is_not_finished_round729` in `scripts/test_round720_eod_review_and_or_save.py` (no new file). **No trading change.** Read-only.
+
+## 6 Dec 2026 - Round 728 (E748): exit-outcome reading counts only exits that have a +60m move (script only)
+
+ * **Found:** `summarise()` gave `reading()` the number of priced exits, but an exit after about 14:30 IST has no +60m price (the session ends), its verdict is "n/a" and it is left out of the mean. A reason with 8 exits of which 6 were late could therefore print HELPED / COST on 2 real +60m moves, against the min_n of 8 the rule asks for.
+ * **`scripts/exit_outcome_dhan.py`:** each summary row has `n60` (exits with a +60m move) and `reading()` uses it. `n` is unchanged and still shown. Late exits are still listed per exit; they just cannot carry a verdict.
+ * **Tests:** `scripts/test_round728_exit_reading_n60.py` (2). Wired into `service-tests.yml`, manifest.
+ * **No trading change.** Read-only. Earlier "few" / HELPED / COST labels from rounds 720-727 may have been too confident when many exits were late.
+
+## 6 Dec 2026 - Round 727 (E747): OR-split log window reaches back to the report window's start on a past-day run (script only)
+
+ * **Found:** after round 725 the report window ends at DAY 23:59 IST (`--as-of`), but the docker log for the OR split was still read as `24 x --days` hours back from the real now. Friday's review run on Sunday 11:00 read 120 h = from Tuesday 11:00, so the OR lines of Monday and early Tuesday trades were missing and those trades fell into "no OR line".
+ * **`scripts/daily_trade_report.py`:** `or_log_hours()` = `--or-hours` if given, else the larger of `24 x days` and the hours from the window's cutoff to the real now (+1). A same-day run is unchanged (121 h for 5 days).
+ * **Limit:** docker logs only reach back to the last container recreate; the saved `gates_out/` OR files still fill what the log no longer has.
+ * **Tests:** `scripts/test_round727_or_log_hours.py` (3). Wired into `service-tests.yml`, manifest.
+ * **No trading change.** Read-only.
+
+## 6 Dec 2026 - Round 726 (E746): the scorecard in eod_review uses the same trading-day window as the other steps (script only)
+
+ * **Found:** round 725 left `gate_scorecard.py` on "`--days N` back from now", so in the same review it read a different (shorter, or later than DAY) window than the trade and exit reads.
+ * **`scripts/gate_scorecard.py`:** new `--from-day` / `--to-day` (IST calendar days: 00:00 IST of the first day up to 00:00 IST after the last). Without `--from-day` it is the old `--days` window. **`scripts/eod_review.sh`:** passes `--from-day <first trading day> --to-day DAY`, so scorecard, trades and exits cover the same days.
+ * **Tests:** `scripts/test_round726_scorecard_window.py` (4); the round 720 eod expectation updated. Wired into `service-tests.yml`, manifest.
+ * **Not run here:** the script itself (needs the position-stocks container, DB and bars); only its window function is tested. The new flags are additive; if the filter misbehaved on the VM, run it without them (old `--days` call works as before).
+ * **No trading change.** Read-only.
+
+## 6 Dec 2026 - Round 725 (E745): eod_review trade window = N trading days ending at the end of DAY (script only)
+
+ * **Found:** `eod_review.sh` passed `--days N` to `daily_trade_report.py` / `exit_outcome_report.py`, which cut at "now minus N x 24 h". A run at 16:00 therefore dropped most of the oldest day (a 5 day window was really about 4), a Monday run with N=5 saw only 3 trading days (the weekend counted), and a catch-up run for a past DAY (Friday's review on a Sunday) also took trades after DAY. The "DAY" of the review was only used in file names.
+ * **`scripts/eod_review.sh`:** the window is N TRADING days (weekends and `tz_utils.py` holidays do not count) ending at DAY 23:59:59 IST: it passes `--days <calendar span> --as-of <DAY>T23:59:59+05:30` to both reports and prints the span. **`daily_trade_report.py` / `exit_outcome_report.py`:** with `--as-of`, trades that exit after it are left out (without `--as-of` nothing changes).
+ * **Not changed:** the position-stocks scorecard runs inside its container with its own `--days` (calendar days back from now); the header line says so.
+ * **Tests:** `test_eod_review_window_counts_trading_days_and_ends_at_the_end_of_day_round724` plus the round 720 expectations (7 trading days from Fri 4 Dec = 9 calendar days). No new file, CI / manifest unchanged.
+ * **No trading change.** Read-only. Reports from earlier rounds that used `--days 5` from a late run covered a bit less than 5 days.
+
+## 6 Dec 2026 - Round 724 (E744): eod_review.sh default day skips NSE holidays too (script only)
+
+ * **Found:** round 720's default day only stepped back over Saturday / Sunday. 25 Dec 2026 (Christmas, a Friday, listed in `tz_utils.py`) would give a review for a day with no session: `gates_daily.sh` refuses it (exit 3), and the trades / scorecard / exits windows were anchored on an empty day.
+ * **`scripts/eod_review.sh`:** with no day given it steps back until the day is neither a weekend nor in `_NSE_HOLIDAYS_2026` (same grep `gates_daily.sh` uses; up to 10 steps). An explicit day is never changed. Test hook `EOD_TODAY`.
+ * **Tests:** `test_eod_review_default_day_skips_weekends_and_nse_holidays_round723` in `scripts/test_round720_eod_review_and_or_save.py`. No new file, so CI / manifest unchanged.
+ * **No trading change.** Read-only.
+
+## 6 Dec 2026 - Round 723 (E743): exit-outcome read is side-aware, so SHORT exits are no longer judged upside down (script only)
+
+ * **Found while checking round 720:** `exit_outcome_dhan.py` priced every exit as a LONG. For a SHORT trade the "target" (+1.5 %) and "stop" (-1.0 %) were measured in the wrong direction, so a short stopped out by a rally was read as "holding would have paid", and the HELPED / COST verdicts for shorts were inverted.
+ * **`scripts/exit_outcome_dhan.py`:** `outcome_after(..., side)` measures favourable / adverse moves from the side (short: favourable = low, adverse = high; stop still wins a tie candle). Tokens take an optional `SYMBOL@SHORT`; `parse_exits` accepts `@SHORT` / `@S` / `@LONG` / `@L` and reports any other marker as a bad token. `render()` marks shorts `(S)`.
+ * **`scripts/exit_outcome_report.py`:** `build_tokens()` adds `@SHORT` for short rows. **`scripts/daily_trade_report.py`:** `rows_from_ps` now carries `side` (SHORT/SELL = SHORT, else LONG); report maths unchanged.
+ * **Tests:** `scripts/test_round723_exit_outcome_short.py` (7); rounds 720-722 tests unchanged and passing. Wired into `service-tests.yml`, manifest updated.
+ * **No trading change.** Read-only; nothing to rebuild. Old long-only tokens still parse as LONG.
+ * **Not run here:** real Dhan candles (sandbox has no docker or Dhan); verified on synthetic candles.
+
+## 5 Dec 2026 - Round 722 (E742): OR split judges each trade by an OR line just BEFORE its entry (script only)
+
+ * **Why:** the 30 Nov - 4 Dec OR split said "OR line seen" 16 trades net -58 against "no OR line" 73 trades net +155, but an "OR line" only meant the NAME had passed the OR group at some point in the log window (real-trade logs 600+ such lines a day), not that this entry did. A name that passed at 13:10 was counted for a trade entered at 09:50. The real-trade log lines carry no time of their own (default logging format), so no time could be read from them.
+ * **`docker compose logs --timestamps`** is now used by `gates_daily.sh` (round 717 block), `save_or_lines.sh` and `daily_trade_report.py` (`read_or_logs`), so every ENTRY_GATE_OR line carries Docker's UTC stamp. Lines already saved without one stay valid.
+ * **`scripts/daily_trade_report.py`:** `or_events_from_logs()` reads those stamps (Docker's UTC stamp only: the application's own asctime is in the container's zone, which is not known, so it is not used). `or_split_section()` / `build_report()` call a trade "OR line seen" when a time-stamped line of its name lies in the `--or-window-min` (default 20) minutes before its entry (+1 minute after); a name whose lines have no stamp is judged by name as before, and the section says how many trades were judged by time and how many by name only. Called without events (old call sites, tests) the section behaves exactly as in round 714 / 717.
+ * **Tests:** `scripts/test_round722_or_split_by_time.py` (5); round 714 / 717 / 720 / 721 tests unchanged and passing. Wired into `service-tests.yml`, manifest updated.
+ * **No trading change.** Read-only; nothing to rebuild. **Effect starts with the next saved day:** OR lines saved before this round (including 3 and 4 Dec) have no stamp, so those days stay name-level. From the next `eod_review.sh` on, each day's saved lines are stamped.
+ * **Not run here:** real `docker compose logs --timestamps` output (sandbox has no docker); the stamp format (`2026-12-04T04:19:23.123456789Z` after the `container | ` prefix) is Docker's documented RFC 3339 form and was run on that shape.
+
+## 5 Dec 2026 - Round 721 (E741): daily trade report - swing trade no longer skews the tables, new concentration check (script only)
+
+ * **Found in the 30 Nov - 4 Dec report:** one carried swing position (INDORAMA, -166, stop hit on 3 Dec) was the only trade in the "overnight+" hold row and sat alone in the 11:00 exit hour (-219), and its loss was inside the "stop exits cost" flag, so those lines described one swing trade rather than intraday trading. Also nothing showed how much of a service's result was a few trades: position-stocks was +104 net, but its 7 `target_hit` trades made +170 and THERMAX alone +73.
+ * **`scripts/daily_trade_report.py`:** when the window holds swing / overnight trades AND intraday trades, the entry-hour / exit-hour / hold / exit-reason tables, best / worst, "net without the best trade", the failed-entry, OR-split and trigger sections and the flags are computed on the intraday trades, with one line saying which swing trades were left out and their net. The TOTAL line, the per-service lines and the per-day list still include and label them. A window with only swing trades prints the tables as before.
+ * **New CONCENTRATION section + flag:** per service, net, net without its best trade, and net without its best three winners; a flag (services with >= 8 trades) when a service is positive only because of one trade, or only because of its best three winners.
+ * **Tests:** `scripts/test_round721_report_swing_and_concentration.py` (6); the daily report, round 714 / 717 / 574 report tests still pass. Wired into `service-tests.yml`, manifest updated.
+ * **No trading change.** Read-only report; nothing to rebuild. Not run here: the real services (the report was run on synthetic trades).
+
+## 5 Dec 2026 - Round 720 (E740): exit-outcome read, past-day OR lines, one-command end-of-day review (scripts only, no service code)
+
+ * **Why (4 Dec read, 5-day report):** every gate said KEEP, so the open questions moved to the EXITS: 20 position-stocks `stagnation_exit:no_followthrough` exits (5% win, net -64) and 7 real-trade `failed_entry_exit` exits (net -91) could not be judged, because gates were priced after a refusal but no exit was ever priced after the sale. Also, `gates_daily.sh` saved the day's `ENTRY_GATE_OR` log lines for TODAY only, so a Saturday read for Friday saved none (they had to be copied by hand), and the daily review was four commands typed one by one with two separate password prompts.
+ * **1. `scripts/exit_outcome_dhan.py` (new, runs in the market-data container) + `scripts/exit_outcome_report.py` (new, host driver):** for every closed trade (swing left out) it takes the exit minute and prices the next 15 / 30 / 60 minutes and the day's last candle from Dhan 1-minute candles, the best / worst of the next 60 minutes, and whether +1.5 % or -1.0 % came first (stop wins a tie). Per exit reason: how many exits HELPED (price 0.3 % or more lower at +60 min), were FLAT or COST (0.3 % or more higher), the average move, and a reading HELPED / COST / UNCLEAR once there are 8 exits (fewer = "few"). A horizon past the last candle is left empty; a name Dhan cannot price is `no_data`. The driver reads the same two GETs as `daily_trade_report.py` (`--login`, `--reasons failed_entry,stagnation`, `--include-swing`, `--tokens-only`, `--max-exits`, `--out`).
+ * **2. `scripts/save_or_lines.sh` (new) + `gates_daily.sh`:** saves a given day's OR lines to `gates_out/or_<service>_<day>.txt` from whatever docker logs are still there (merge + de-duplicate, no file when there is no line, a docker error is printed and not turned into "none"). `gates_daily.sh` calls it for a PAST day, after the unchanged round 717 block for today and before the rule check; a failure never stops the read. Standalone: `bash scripts/save_or_lines.sh 2026-12-04`.
+ * **3. `scripts/eod_review.sh` (new):** `bash scripts/eod_review.sh [DAY]` runs gates_daily, daily_trade_report (`--or-split`), the position-stocks gate scorecard and the exit-outcome read in that order, logs in once (`ADMIN_USERNAME`, silent prompt), writes `eod_out/` (git-ignored), a failing step does not stop the next, and ends with a one-line status per step. A Saturday / Sunday default is the previous Friday. `SKIP="scorecard exits"`, `DAYS=5`.
+ * **Tests:** `scripts/test_round720_exit_outcome.py` (10) and `scripts/test_round720_eod_review_and_or_save.py` (8, against a fake `docker` and stub scripts); the 702 weekend guard, 717 save-block and daily report tests still pass. Wired into `service-tests.yml`; `docs/FILE_MANIFEST.txt` and `.gitignore` updated.
+ * **No trading change:** no service, order, exit, risk, size or gate code touched; nothing to rebuild. Read-only (GET, `docker compose logs`, `docker compose exec` of read-only scripts).
+ * **Not run here:** the real Dhan candles, `docker compose` and the services (sandbox has none): the candle maths, the parsing, the driver command and the shell steps were run on synthetic data and fakes. First real run: `python3 scripts/exit_outcome_report.py --days 5 --login`.
+ * **Deliberately NOT changed (the 4 Dec read does not justify it):** any gate, `RISK_MAX_ENTRIES_PER_DAY`, `RT_ENTRY_GATE_OR_MODE`, `FAILED_ENTRY_*`, `NFT_*`, `STAGNATION_*`. Those wait for several sessions of the new exit read.
+
 ## 3 Dec 2026 - Round 719 (E739): more read-only KIRA routes (`today`, `positionstocks`, `quotes`)
 
  * **New (`real-trade-service/kira_router.py`, `kira_view.py`):** `GET /kira/today` (REAL positions closed since midnight IST, gross / net; partial exits of open positions not counted; no swing or failed-entry split), `GET /kira/positionstocks` (open rows of position-stocks-service `GET /positions`), `GET /kira/quotes?symbols=` (up to 100 symbols out of the gateway bulk cache, each with its own age). Same key, same rate limit, SELECT / GET only.

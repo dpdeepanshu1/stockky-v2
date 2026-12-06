@@ -51,7 +51,7 @@ if [ -z "${GATES_DAILY_INNER:-}" ]; then
     for svc in real-trade-service position-stocks-service; do
       of="gates_out/or_${svc}_${DAY}.txt"
       tmp=$(mktemp)
-      logs=$(docker compose logs --no-color --since "${DAY}T03:00:00Z" --until "${DAY}T11:00:00Z" "$svc" 2>&1); rc=$?
+      logs=$(docker compose logs --no-color --timestamps --since "${DAY}T03:00:00Z" --until "${DAY}T11:00:00Z" "$svc" 2>&1); rc=$?
       printf '%s\n' "$logs" | grep ENTRY_GATE_OR > "$tmp"
       n=$(wc -l < "$tmp")
       if [ "$rc" -ne 0 ]; then
@@ -65,6 +65,12 @@ if [ -z "${GATES_DAILY_INNER:-}" ]; then
       fi
       rm -f "$tmp"
     done
+  fi
+  # round 720: the block above only runs for TODAY, so a read for a past day (Friday's gates run on a Saturday, a missed day caught up later) saved no OR lines. For a past day
+  # scripts/save_or_lines.sh does the same save from whatever docker logs are still there (it says so when a container was recreated and nothing is left). Never stops the read.
+  if [ "$DAY" != "$(TZ=Asia/Kolkata date +%F)" ]; then
+    echo; echo "OR lines for past day $DAY:"
+    bash "$(dirname "$SELF")/save_or_lines.sh" "$DAY" || echo "(OR lines not saved for $DAY, see the line above)"
   fi
   if ls gates_out/gates_*.txt >/dev/null 2>&1; then echo; python3 scripts/gate_rule_summary.py; else echo "(no finished session saved yet, so no rule check: run it after 15:45 IST)"; fi
   exit 0

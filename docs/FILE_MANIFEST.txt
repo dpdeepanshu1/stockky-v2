@@ -522,8 +522,11 @@ scripts/entry_slippage_review.py
 scripts/env_review_check.py
 scripts/env_structure_check.py
 scripts/eod_check.sh
+scripts/eod_review.sh
 scripts/evidence_report.py
 scripts/exit_followup_study.py
+scripts/exit_outcome_dhan.py
+scripts/exit_outcome_report.py
 scripts/export_intraday.py
 scripts/export_records.py
 scripts/fetch_history_for_backtest.py
@@ -589,6 +592,7 @@ scripts/risk_rejections.py
 scripts/robustness.py
 scripts/rt_candidate_outcomes_job.py
 scripts/run_6m.sh
+scripts/save_or_lines.sh
 scripts/secrets_allowlist.txt
 scripts/service_onoff_advice.py
 scripts/setup-secrets.html
@@ -693,6 +697,15 @@ scripts/test_round588_gitignore.py
 scripts/test_round702_weekend_guard.py
 scripts/test_round714_report_and_risk.py
 scripts/test_round717_trigger_and_or_files.py
+scripts/test_round720_eod_review_and_or_save.py
+scripts/test_round720_exit_outcome.py
+scripts/test_round721_report_swing_and_concentration.py
+scripts/test_round722_or_split_by_time.py
+scripts/test_round723_exit_outcome_short.py
+scripts/test_round726_scorecard_window.py
+scripts/test_round727_or_log_hours.py
+scripts/test_round728_exit_reading_n60.py
+scripts/test_round730_eod_header_doc.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
 scripts/test_short_exit_paths.py

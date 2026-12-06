@@ -148,6 +148,7 @@ def rows_from_ps(doc: Any) -> List[Dict[str, Any]]:
         x = _row("position-stocks", r.get("id"), r.get("symbol"), r.get("opened_at"), r.get("closed_at"), pnl, ret,
                  reason, r.get("quantity"))
         if x:
+            x["side"] = "SHORT" if str(r.get("side") or "").upper() in ("SHORT", "SELL") else "LONG"   # round 723 (E743): exit_outcome_report prices a short the other way round
             out.append(x)
     return out
 
@@ -311,6 +312,27 @@ def or_symbols_from_logs(texts: Dict[str, str]) -> Dict[str, set]:
     return out
 
 
+_DOCKER_TS = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?Z")
+
+
+def or_events_from_logs(texts: Dict[str, str]) -> Dict[str, Dict[str, List[datetime]]]:
+    """Round 722 (E742): {service: {symbol: [UTC times]}} of the ENTRY_GATE_OR lines that carry a `docker compose logs --timestamps` stamp (UTC, 'Z'). A line without that stamp
+    (saved before round 722) still counts as the NAME having passed (or_symbols_from_logs) but has no time here, and the application's own asctime is NOT used: its zone is the container's, not known."""
+    out: Dict[str, Dict[str, List[datetime]]] = {}
+    for svc, pat in _OR_PATTERNS.items():
+        per: Dict[str, List[datetime]] = {}
+        for line in (texts.get(svc, "") or "").splitlines():
+            m = pat.search(line)
+            t = _DOCKER_TS.search(line) if m else None
+            if m and t:
+                try:
+                    per.setdefault(m.group(1), []).append(datetime.strptime(f"{t.group(1)} {t.group(2)}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc))
+                except ValueError:
+                    continue
+        out[svc] = per
+    return out
+
+
 _OR_FILE = re.compile(r"^or_(real-trade|position-stocks)-service_(\d{4}-\d{2}-\d{2})\.txt$")
 
 
@@ -343,24 +365,47 @@ def merge_or_texts(*parts: Dict[str, str]) -> Dict[str, str]:
     return out
 
 
+def or_log_hours(or_hours: int, days: int, cutoff: datetime, real_now: datetime) -> int:
+    """Round 727: hours of docker log to read for the OR split. `--or-hours` wins. Otherwise the log must reach back to the window's START: with --as-of (eod_review's catch-up
+    run for a past day) the cutoff is days before the as-of time, not before the real now, so 24 x days from now (the old value) missed the oldest days' OR lines."""
+    if or_hours:
+        return int(or_hours)
+    need = int((real_now - cutoff).total_seconds() // 3600) + 1
+    return max(24 * max(1, days), need)
+
+
 def read_or_logs(hours: int, cwd: Optional[str] = None, run=subprocess.run) -> Dict[str, str]:
     """docker compose logs of both services for the last `hours` hours. Raises on failure so the caller can say so in a NOTE; never guesses."""
     texts: Dict[str, str] = {}
     for svc, name in (("real-trade", "real-trade-service"), ("position-stocks", "position-stocks-service")):
-        p = run(["docker", "compose", "logs", "--since", f"{max(1, int(hours))}h", name], capture_output=True, text=True, timeout=90, cwd=cwd)
+        p = run(["docker", "compose", "logs", "--timestamps", "--since", f"{max(1, int(hours))}h", name], capture_output=True, text=True, timeout=90, cwd=cwd)
         if p.returncode != 0:
             raise RuntimeError(f"docker compose logs {name} failed: {(p.stderr or '').strip()[:120]}")
         texts[svc] = (p.stdout or "") + (p.stderr or "")
     return texts
 
 
-def or_split_section(rows: List[Dict[str, Any]], or_syms: Dict[str, set]) -> List[str]:
+def or_split_section(rows: List[Dict[str, Any]], or_syms: Dict[str, set], or_events: Optional[Dict[str, Dict[str, List[datetime]]]] = None, window_min: int = 20) -> List[str]:
     """Round 714 (E736): the closed trades split into 'passed the OR group at least once in the log window' and 'did not', per service, swing trades left out (they do not use the group).
     An OR line means the NAME passed the group at some point, not that this exact entry did: read it as a pointer, not as proof."""
     base = [r for r in rows if not is_swing_row(r)]
     if not base:
         return []
-    def has(r): return r["symbol"] in or_syms.get(r["service"], set())
+    n_timed = [0, 0]                                                           # rows judged by time / by name only
+
+    def has(r):
+        # round 722 (E742): with time-stamped OR lines a row counts as "OR line seen" only when a line of ITS name is in [entry - window, entry + 1 min]; a name whose lines
+        # have no stamp (saved before round 722) is judged by name as before. Only a name WITH stamped lines is judged by time.
+        ev = ((or_events or {}).get(r["service"], {}) or {}).get(r["symbol"])
+        if ev:
+            lo, hi = r["entry"] - timedelta(minutes=max(1, window_min)), r["entry"] + timedelta(minutes=1)
+            return any(lo <= e <= hi for e in ev)
+        return r["symbol"] in or_syms.get(r["service"], set())
+
+    def _mode(r):
+        return bool(((or_events or {}).get(r["service"], {}) or {}).get(r["symbol"]))
+    for r in base:
+        n_timed[0 if _mode(r) else 1] += 1
     L = ["", "=" * 100, "OR GROUP SPLIT (round 709 group: order_flow / structure / time_machine; swing trades left out)", "=" * 100]
     L.append(f"  {'service':<16}{'group':<22}{'trades':>7}{'win %':>8}{'net P&L':>10}")
     for svc in sorted({r["service"] for r in base}):
@@ -379,11 +424,52 @@ def or_split_section(rows: List[Dict[str, Any]], or_syms: Dict[str, set]) -> Lis
     for svc in sorted({r["service"] for r in base}):
         if not or_syms.get(svc):
             L.append(f"  NOTE: no ENTRY_GATE_OR line at all in the {svc} log window, so its rows above say nothing (no saved gates_out/or_{svc}-service_<day>.txt either; the container was recreated, or the OR group never fired). Check: ls gates_out/or_* ; docker compose logs --since 72h {svc}-service | grep -c ENTRY_GATE_OR")
-    L.append("  (an OR line = the name passed the OR group at least once in the log window, not proof that this exact entry did)")
+    if n_timed[0]:
+        L.append(f"  OR line seen = a time-stamped OR line of that name in the {max(1, window_min)} min before the entry (judged by time: {n_timed[0]} trade(s); by name only, no stamp on its lines: {n_timed[1]})")
+    if n_timed[1]:
+        L.append("  (a trade judged by name only = the name passed the OR group at least once in the log window, not proof that this exact entry did; lines saved from round 722 on carry a time)")
     return L
 
 
-def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: Optional[List[str]] = None, or_syms: Optional[Dict[str, set]] = None) -> str:
+def _conc(rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Net, the single best trade, net without it and without the best three winners (one service's rows)."""
+    if not rows:
+        return None
+    by_pnl = sorted(rows, key=lambda r: r["pnl"], reverse=True)
+    net = sum(r["pnl"] for r in rows)
+    best = by_pnl[0]
+    top3 = [r for r in by_pnl[:3] if r["pnl"] > 0]
+    return {"n": len(rows), "net": net, "best": best, "no_best": net - best["pnl"] if best["pnl"] > 0 else net, "top3": top3,
+            "no_top3": net - sum(r["pnl"] for r in top3)}
+
+
+def concentration_section(rows: List[Dict[str, Any]], min_n: int = 8) -> List[str]:
+    """round 720 (E740): how much of each service's result is a few trades. 3-8 Dec: position-stocks +104 net, but 7 target hits made +170 and THERMAX alone +73;
+    without them the service was negative. A result that needs its best trade is not a result yet."""
+    out: List[str] = []
+    for svc in sorted({r["service"] for r in rows}):
+        c = _conc([r for r in rows if r["service"] == svc])
+        if not c or c["n"] < 2:
+            continue
+        b = c["best"]
+        more = f"   without the best {len(c['top3'])} winners: {money(c['no_top3']):>6}" if len(c["top3"]) >= 2 else ""
+        out.append(f"  {svc:<16} {c['n']:>3} trades  net {money(c['net']):>6}   without the best ({b['symbol']} {money(b['pnl'])}): {money(c['no_best']):>6}{more}")
+    return (["CONCENTRATION (intraday trades; is the result more than a few trades?)"] + out) if out else []
+
+
+def concentration_flags(rows: List[Dict[str, Any]], min_n: int = 8) -> List[str]:
+    out = []
+    for svc in sorted({r["service"] for r in rows}):
+        c = _conc([r for r in rows if r["service"] == svc])
+        if c and c["n"] >= min_n and c["net"] > 0 and c["no_best"] <= 0:
+            out.append(f"{svc} is positive ({money(c['net'])} over {c['n']} trades) only because of one trade, {c['best']['symbol']} {money(c['best']['pnl'])}: without it {money(c['no_best'])}")
+        elif c and c["n"] >= min_n and c["net"] > 0 and c["no_top3"] <= 0 and len(c["top3"]) >= 2:
+            out.append(f"{svc} is positive ({money(c['net'])} over {c['n']} trades) only because of its best {len(c['top3'])} winners: without them {money(c['no_top3'])}")
+    return out
+
+
+def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: Optional[List[str]] = None, or_syms: Optional[Dict[str, set]] = None,
+                 or_events: Optional[Dict[str, Dict[str, List[datetime]]]] = None, or_window: int = 20) -> str:
     rows = sorted(rows, key=lambda r: (r["exit"], r["entry"]))
     L: List[str] = ["DAILY TRADE REPORT - entry / exit time and profit / loss (IST)", f"generated {datetime.now(IST).strftime('%Y-%m-%d %H:%M IST')}   window: last {days} day(s)"]
     L += header or []
@@ -419,6 +505,15 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
             L.append(f"  {r['service']:<16}{r['symbol']:<14}{r['entry'].strftime('%H:%M'):>6}{r['exit'].strftime('%H:%M'):>7}{fmt_hold(r['held_min']):>7}"
                      f"{money(r['pnl']):>10}{pct(r['ret']):>8}  {r['reason']}{e_day}{tag}")
     L += ["", "=" * 100, "OVER THE WHOLE WINDOW", "=" * 100, ""]
+    # round 720 (E740): one carried swing position (INDORAMA, -166 on 3 Dec) sat alone in the 11:00 exit hour (-219) and in the "overnight+" hold row and turned the stop-exit flag
+    # into a verdict on intraday trading. The tables, best / worst and flags below are about INTRADAY trades; the swing trades are listed above and counted in the totals.
+    sw_rows = [r for r in rows if is_swing_row(r)]
+    intra = [r for r in rows if not is_swing_row(r)]
+    if sw_rows and intra:
+        L += [f"(the tables, best / worst, concentration and flags below leave out {len(sw_rows)} swing / overnight trade(s), net {money(sum(r['pnl'] for r in sw_rows))}: "
+              f"{', '.join(r['symbol'] for r in sw_rows[:5])}{' ...' if len(sw_rows) > 5 else ''})", ""]
+        rows = intra
+        tot = stats(rows)
     g = group(rows, lambda r: r["entry"].hour)
     L += _table("By ENTRY hour (IST)", {f"{h:02d}:00": v for h, v in g.items()}, [f"{h:02d}:00" for h in sorted(g)], min_n, "hour")
     g = group(rows, lambda r: r["exit"].hour)
@@ -432,10 +527,12 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
         L += [f"Best : {best['symbol']} {best['entry'].strftime('%d %b %H:%M')} -> {best['exit'].strftime('%H:%M')}  {money(best['pnl'])}  ({best['reason']})",
               f"Worst: {worst['symbol']} {worst['entry'].strftime('%d %b %H:%M')} -> {worst['exit'].strftime('%H:%M')}  {money(worst['pnl'])}  ({worst['reason']})",
               f"Net without the best trade: {money(tot['net'] - best['pnl'])}", ""]
+    _cs = concentration_section(rows, min_n)
+    L += _cs + ([""] if _cs else [])
     _fe = failed_entry_section(rows)
     L += _fe + ([""] if _fe else [])
     if or_syms is not None:
-        _os = or_split_section(rows, or_syms)
+        _os = or_split_section(rows, or_syms, or_events, or_window)
         L += _os + ([""] if _os else [])
     _ts = trigger_split_section(rows)
     L += _ts + ([""] if _ts else [])
@@ -449,6 +546,7 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
     ss = stats(stop_rows)
     if ss["n"] >= min_n and ss["net"] < 0:
         flags.append(f"stop exits cost {money(ss['net'])} over {ss['n']} trades")
+    flags += concentration_flags(rows, min_n)
     L += ["FLAGS (only buckets with >= %d trades):" % min_n] + (["  - " + f for f in flags] if flags else ["  none"]) + [""]
     L.append("This is a description of what already happened, not a forecast. Small samples move a lot: read '(few)' rows as noise.")
     return "\n".join(L) + "\n"
@@ -500,6 +598,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--out", default="")
     ap.add_argument("--csv", default="")
     ap.add_argument("--or-split", action="store_true", help="round 714: split the closed trades by whether their name logged an ENTRY_GATE_OR line (reads `docker compose logs` of both services; run from the repo root on the VM)")
+    ap.add_argument("--or-window-min", type=int, default=20, help="round 722: an OR line counts for a trade when it is within this many minutes before the entry (time-stamped lines only)")
     ap.add_argument("--or-hours", type=int, default=0, help="log window for --or-split in hours (default 24 x --days)")
     ap.add_argument("--or-dir", default="", help="round 717: folder with the OR lines gates_daily.sh saved (default: gates_out next to the scripts folder)")
     ap.add_argument("--no-rt", action="store_true")
@@ -536,7 +635,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     rows = dedupe(rows)
     now = (parse_ts(a.as_of) or datetime.now(IST)).astimezone(IST)
     cutoff = now - timedelta(days=max(1, a.days))
-    rows = [r for r in rows if r["exit"] >= cutoff]
+    rows = [r for r in rows if r["exit"] >= cutoff and (not a.as_of or r["exit"] <= now)]   # round 724: with --as-of nothing after it is "known" yet
     header = [f"NOTE: {n}" for n in notes]
     if not rows:
         text = "DAILY TRADE REPORT\nNo closed trades found in the window.\n" + "\n".join(header) + "\n"
@@ -545,19 +644,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             open(a.out, "w", encoding="utf-8").write(text)
         return 1
     or_syms = None
+    or_events = None
     if a.or_split:
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         live: Dict[str, str] = {}
         try:
-            live = read_or_logs(a.or_hours or 24 * max(1, a.days), cwd=root)
+            live = read_or_logs(or_log_hours(a.or_hours, a.days, cutoff, datetime.now(IST)), cwd=root)
         except Exception as e:  # noqa: BLE001 - saved files can still answer
             header = header + [f"NOTE: docker logs not read for the OR split ({type(e).__name__}: {e}); using the saved files only"]
         since = (now - timedelta(days=max(1, a.days))).date().isoformat()
         saved = saved_or_texts(a.or_dir or os.path.join(root, "gates_out"), since)
         if saved:
             header = header + [f"NOTE: OR split also uses saved OR lines of: {', '.join(sorted(saved))}"]
-        or_syms = or_symbols_from_logs(merge_or_texts(live, saved))
-    text = build_report(rows, a.days, a.min_n, header, or_syms)
+        _all = merge_or_texts(live, saved)
+        or_syms = or_symbols_from_logs(_all)
+        or_events = or_events_from_logs(_all)
+    text = build_report(rows, a.days, a.min_n, header, or_syms, or_events, a.or_window_min)
     print(text)
     if a.out:
         open(a.out, "w", encoding="utf-8").write(text)

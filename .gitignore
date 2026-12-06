@@ -66,3 +66,5 @@ docs/fno_rolling_nifty_*/
 
 # round 679: saved daily gate reads (scripts/gates_daily.sh) - local evidence, not release code
 gates_out/
+# round 720: saved end-of-day review output (scripts/eod_review.sh) - local evidence, not release code
+eod_out/

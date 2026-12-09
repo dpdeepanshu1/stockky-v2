@@ -108,15 +108,28 @@ def _mean(xs: List[Optional[float]]) -> Optional[float]:
     return sum(v) / len(v) if v else None
 
 
-def reading(n: int, helped: int, cost: int, mean60: Optional[float], min_n: int) -> str:
+def trimmed_mean(vals: List[float], k: int = 2) -> Optional[float]:
+    """Round 731: the mean of the +60m moves with the `k` most extreme values IN THE DIRECTION OF THE MEAN removed (a mean above zero loses its k highest values, below zero its k
+    lowest). Like the gate scorecard's loo: a reading that is only a few exits is not a reading. None when too few values are left."""
+    v = sorted(x for x in vals if x is not None)
+    if len(v) <= k + 2:
+        return None
+    m = sum(v) / len(v)
+    w = v[:-k] if m > 0 else v[k:]
+    return sum(w) / len(w)
+
+
+def reading(n: int, helped: int, cost: int, mean60: Optional[float], min_n: int, trim60: Optional[float] = None) -> str:
+    """HELPED / COST need the mean beyond 0.15 and a majority of exits the same way; round 731: when `trim60` is given it must stay on the same side of zero, otherwise two
+    or three big moves made the mean and the reading is UNCLEAR."""
     if n < min_n:
         return "few"
     if mean60 is None:
         return "n/a"
     if mean60 <= -0.15 and helped > cost:
-        return "HELPED"
+        return "HELPED" if (trim60 is None or trim60 < 0) else "UNCLEAR"
     if mean60 >= 0.15 and cost > helped:
-        return "COST"
+        return "COST" if (trim60 is None or trim60 > 0) else "UNCLEAR"
     return "UNCLEAR"
 
 
@@ -133,10 +146,11 @@ def summarise(rows: List[Dict[str, Any]], min_n: int = 8) -> List[Dict[str, Any]
         c = sum(1 for x in rs if x["verdict"] == "COST")
         f = sum(1 for x in rs if x["verdict"] == "FLAT")
         m60 = _mean([x["m60"] for x in rs])
+        trim = trimmed_mean([x["m60"] for x in rs])
         n60 = sum(1 for x in rs if x["m60"] is not None)      # round 728: an exit after ~14:30 has no +60m (the session ends); it is counted in n but cannot carry the reading
-        out.append({"reason": reason, "n": len(rs), "n60": n60, "helped": h, "flat": f, "cost": c, "m30": _mean([x["m30"] for x in rs]), "m60": m60,
+        out.append({"reason": reason, "n": len(rs), "n60": n60, "trim60": trim, "helped": h, "flat": f, "cost": c, "m30": _mean([x["m30"] for x in rs]), "m60": m60,
                     "close": _mean([x["close"] for x in rs]), "tgt": sum(1 for x in rs if x["first"] == "target"), "stp": sum(1 for x in rs if x["first"] == "stop"),
-                    "reading": reading(n60, h, c, m60, min_n)})
+                    "reading": reading(n60, h, c, m60, min_n, trim)})
     return out
 
 
@@ -158,10 +172,10 @@ def render(rows: List[Dict[str, Any]], args_note: str, min_n: int = 8, bad: Opti
         L.append(f"skipped {len(bad)} bad token(s) (want DAY:SYMBOL:HH:MM:REASON): {' '.join(bad[:5])}")
     summ = summarise(rows, min_n)
     L += ["", "BY EXIT REASON (HELPED = at +60 min the price was lower by the --help-pct or more, COST = higher by that much)",
-          f"{'reason':<36}{'n':>4}{'HELP':>6}{'FLAT':>6}{'COST':>6}{'avg+30':>8}{'avg+60':>8}{'avgclose':>9}{'tgt1st':>7}{'stp1st':>7}  reading"]
+          f"{'reason':<36}{'n':>4}{'HELP':>6}{'FLAT':>6}{'COST':>6}{'avg+30':>8}{'avg+60':>8}{'avgclose':>9}{'trim60':>8}{'tgt1st':>7}{'stp1st':>7}  reading"]
     for s in summ:
-        L.append(f"{s['reason']:<36}{s['n']:>4}{s['helped']:>6}{s['flat']:>6}{s['cost']:>6}{_f(s['m30'], 8)}{_f(s['m60'], 8)}{_f(s['close'], 9)}{s['tgt']:>7}{s['stp']:>7}  {s['reading']}")
-    L += ["", f"'few' = fewer than {min_n} exits: noise. HELPED / COST need the average move at +60 min of at least 0.15 points the same way as the majority of exits.",
+        L.append(f"{s['reason']:<36}{s['n']:>4}{s['helped']:>6}{s['flat']:>6}{s['cost']:>6}{_f(s['m30'], 8)}{_f(s['m60'], 8)}{_f(s['close'], 9)}{_f(s.get('trim60'), 8)}{s['tgt']:>7}{s['stp']:>7}  {s['reading']}")
+    L += ["", f"'few' = fewer than {min_n} exits: noise. HELPED / COST need the average move at +60 min of at least 0.15 points the same way as the majority of exits, and trim60 (the average with the 2 biggest moves in that direction removed) must stay on the same side of zero.",
           "The price after an exit is not a price you could have held at: the trade's own stop would often have fired first (see worst60). One day proves nothing: read 3+ sessions together."]
     return "\n".join(L)
 

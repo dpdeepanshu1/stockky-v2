@@ -1,3 +1,10 @@
+## 7 Dec 2026 - Round 731 (E751): exit-outcome HELPED / COST must survive removing the 2 biggest moves (script only)
+
+ * **Found in the first real eod_review (1-7 Dec, 112 exits):** `stop_breach_exit` read COST (mean +60m +1.07, 5 COST vs 4 HELPED), but 2 of its 11 priced exits (MARSONS +5.83, IVALUE +8.67) made that mean; the median is +0.13 and without those two the mean is -0.30. `stop_hit` HELPED rests on a few big drops too (median -0.08). A reading that two exits can flip is not one for changing an exit rule.
+ * **`scripts/exit_outcome_dhan.py`:** `trimmed_mean()` (the 2 most extreme +60m moves in the mean's direction removed) -> `trim60` per summary row and as a column; `reading()` gives HELPED / COST only when trim60 stays on the same side of zero, else UNCLEAR. The old rule (mean beyond 0.15 and a majority) is otherwise unchanged. Replayed on the pasted run: `stop_breach_exit` COST -> UNCLEAR, `stop_hit` and `flat_band` stay HELPED (trim60 -0.08 / -0.06, thin), the rest stay UNCLEAR.
+ * **Tests:** `scripts/test_round731_exit_reading_trim.py` (3), using the real stop_breach_exit values. Wired into `service-tests.yml`, manifest.
+ * **No trading change.** Read-only. Do not tighten or loosen any exit on the strength of the 1-7 Dec exit read: nothing in it is a broad effect.
+
 ## 6 Dec 2026 - Round 730 (E750): eod_review.sh header matches what rounds 724-729 made it do (docs + guard test)
 
  * **Found:** the usage header still said DAYS is "the trade window" and the default day only skipped weekends; rounds 724-729 changed both (trading-day window ending at DAY 23:59 IST for trades, scorecard and exits; holidays skipped; partial-day flag). Nobody reads a changelog at the prompt, they read the header.

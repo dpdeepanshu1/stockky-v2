@@ -8,6 +8,7 @@ Run inside the real-trade container (gates_daily.sh does this for you):
 Prints, for the IST day: rejections by check (count, distinct symbols, first / last time) and the time the entry cap first said no. Writes nothing.
 """
 import argparse
+import re
 from datetime import datetime, timedelta
 
 IST = timedelta(hours=5, minutes=30)
@@ -37,6 +38,31 @@ def summarise(rows):
     return out, len(rej)
 
 
+def cap_names(rows, check="max_entries_per_day", top=40):
+    """Round 732: the names the risk engine turned down for `check` (default the entry cap) with the time of their FIRST rejection and how many times, earliest first, at most `top`.
+    A name with any row that was NOT rejected that day was let through at some point (it was entered), so it is not a name the cap kept out and is left out. Pure.
+    Returns [(symbol, 'HH:MM' IST, count)]."""
+    ok = {str(r[0]) for r in rows if str(r[2] or "").lower() != "rejected"}
+    by = {}
+    for sym, chk, v, _d, ts in rows:
+        if str(v or "").lower() == "rejected" and chk == check and ts and sym and str(sym) not in ok and re.match(r"^[A-Z0-9&\-]+$", str(sym)):
+            by.setdefault(str(sym), []).append(ts)
+    out = [(sym, (min(ts) + IST).strftime("%H:%M"), len(ts)) for sym, ts in by.items()]
+    out.sort(key=lambda x: (x[1], x[0]))
+    return out[:max(1, top)]
+
+
+def cap_block(day, names, check="max_entries_per_day"):
+    """The lines gates_daily.sh saves for the P2 rule check: same shape as a gate's BLOCKED NAMES table plus the ready --syms line (gate name cap_<check>)."""
+    if not names:
+        return [f"no names turned down by {check} on {day}"]
+    L = [f"BLOCKED NAMES  day {day}  turned down by {check}  ({len(names)} symbols, first rejection per name, earliest first)", "", f"{'symbol':<12}{'waits':>5} {'1st block':>9}  {'source_tab':<22}  label"]
+    for sym, hhmm, n in names:
+        L.append(f"{sym:<12}{n:>5} {hhmm:>9}  {'risk_engine':<22}  {check}")
+    L += ["", "symbols by source_tab: risk_engine %d" % len(names), "", "Dhan outcome (run in market-data container, <= 25 names per call):", '--syms "%s"' % " ".join(f"{s}:{h}" for s, h, _ in names)]
+    return L
+
+
 def fetch(day, mode):
     import db  # the service's own module; only present inside the container
     from sqlalchemy import MetaData, Table, select
@@ -51,8 +77,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--day", required=True)
     ap.add_argument("--mode", default="REAL")
+    ap.add_argument("--names-for", default="", help="round 732: print the names turned down by this check (e.g. max_entries_per_day) as a BLOCKED NAMES table + --syms line, instead of the summary")
+    ap.add_argument("--top", type=int, default=40, help="with --names-for: at most this many names (earliest first)")
     a = ap.parse_args()
     rows = fetch(a.day, a.mode)
+    if a.names_for:
+        print("\n".join(cap_block(a.day, cap_names(rows, a.names_for, a.top), a.names_for)))
+        return
     lines, n = summarise(rows)
     print(f"RISK-ENGINE REJECTIONS  day {a.day}  mode {a.mode}  ({n} rejected of {len(rows)} checks)\n")
     if not n:

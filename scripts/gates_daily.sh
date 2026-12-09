@@ -94,3 +94,19 @@ docker compose exec -T real-trade-service python - --day "$DAY" --gate structure
 # (1 Dec 2026: the biggest blocker of the afternoon was the entry cap, and this read never listed it). Read-only, from trade_risk_events.
 echo; echo "################ risk engine rejections  day $DAY ################"
 docker compose exec -T real-trade-service python - --day "$DAY" < scripts/risk_rejections.py 2>&1
+# round 732 (E752): the entry cap said no to 82 / 787 / 529 checks on 7 / 8 / 9 Dec (first at 12:03 / 10:28 / 11:29 IST), but unlike every gate above nobody priced what those names did,
+# so "does the cap cost money" stayed unproven. The names it turned down (not entered that day), first rejection time, are priced like a gate's blocked names; the block is headed
+# `gate cap_max_entries` so scripts/gate_rule_summary.py applies the same P2 rule to it (its own row, left out of the "all blocked names" totals). At most CAP_TOP names a day (default 40, earliest first).
+CAP_TOP="${CAP_TOP:-40}"
+echo; echo "################ gate cap_max_entries  day $DAY ################"
+out=$(docker compose exec -T real-trade-service python - --day "$DAY" --names-for max_entries_per_day --top "$CAP_TOP" < scripts/risk_rejections.py 2>&1)
+echo "$out"
+syms=$(printf '%s\n' "$out" | grep '^--syms ' | head -1 | sed -e 's/^--syms "//' -e 's/"$//')
+if [ -z "$syms" ]; then echo "(no names for the entry cap: nothing to price)"; else
+  mapfile -t chunks < <(printf '%s\n' $syms | xargs -n "$CHUNK")
+  i=0
+  for c in "${chunks[@]}"; do
+    i=$((i + 1)); echo; echo "---- Dhan outcome, part $i of ${#chunks[@]} ----"
+    docker compose exec -T market-data-service python - --day "$DAY" --pause 2 --syms "$c" < scripts/gate_outcome_dhan.py 2>&1
+  done
+fi

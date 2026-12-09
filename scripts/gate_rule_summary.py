@@ -180,6 +180,7 @@ def main(argv=None) -> int:
     for f in files:
         rows += parse(open(f, encoding="utf-8", errors="ignore").read())
     per_gate = dedupe(rows, True)
+    rows = [r for r in rows if not str(r["gate"]).startswith("cap_")]       # round 732: names the entry cap turned down get their own gate row above, not a place in the "all blocked names" totals
     print(f"GATE RULE CHECK  files {len(files)}  rows {len(rows)}  (charges {a.charges:.2f}, stop {a.stop:g}%, need {a.min_days} sessions / {a.min_names} names / {a.min_ran_pct:g}% RAN)")
     for g in sorted({r["gate"] for r in per_gate}):
         show(f"gate {g}", stats([r for r in per_gate if r["gate"] == g], a.charges, a.stop), a)

@@ -708,6 +708,7 @@ scripts/test_round728_exit_reading_n60.py
 scripts/test_round730_eod_header_doc.py
 scripts/test_round731_exit_reading_trim.py
 scripts/test_round732_cap_names_priced.py
+scripts/test_round733_cap_checks.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
 scripts/test_short_exit_paths.py

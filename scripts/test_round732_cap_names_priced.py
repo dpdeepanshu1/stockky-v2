@@ -72,8 +72,9 @@ def test_rule_check_reads_the_cap_block_as_its_own_gate_and_keeps_it_out_of_the_
 
 def test_gates_daily_prices_the_cap_names_inside_the_saved_read():
     sh = (HERE / "gates_daily.sh").read_text()
-    assert 'gate cap_max_entries  day $DAY' in sh and "--names-for max_entries_per_day" in sh and 'CAP_TOP="${CAP_TOP:-40}"' in sh
-    assert sh.index("risk_rejections.py 2>&1") < sh.index("gate cap_max_entries") and sh.index("gate cap_max_entries") > sh.index("GATES_DAILY_INNER")
+    assert 'gate $gname  day $DAY' in sh and '--names-for "$chk"' in sh and 'CAP_TOP="${CAP_TOP:-40}"' in sh
+    assert "max_entries_per_day:cap_max_entries" in sh and "max_concurrent_positions:cap_max_concurrent_positions" in sh and "cash_available_cap:cap_cash_available_cap" in sh
+    assert sh.index("risk_rejections.py 2>&1") < sh.index("gate $gname") and sh.index("gate $gname") > sh.index("GATES_DAILY_INNER")
 
 
 if __name__ == "__main__":

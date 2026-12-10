@@ -1,3 +1,11 @@
+## 10 Dec 2026 - Round 733 (E753): all binding risk checks are priced, not only the entry cap (script only)
+
+ * **Found in the Thu 10 Dec review:** `max_entries_per_day` did not bind at all (no rejection). The checks that did: `max_concurrent_positions` 551 rejections / 75 names (first 10:12, last 13:59) and `cash_available_cap` 249 / 42 names. Round 732 priced only the entry cap, so its row stayed at 1 session / 40 names.
+ * **`scripts/gates_daily.sh`:** the cap block loops over `CAP_CHECKS` (default `max_entries_per_day:cap_max_entries max_concurrent_positions:cap_max_concurrent_positions cash_available_cap:cap_cash_available_cap`), each printing `gate <name>  day D` and pricing its top `CAP_TOP` (40) names with `gate_outcome_dhan.py`. A check with no names prints "nothing to price" and the loop goes on. Costs about 4-8 more minutes of Dhan pricing per review.
+ * **`gate_rule_summary.py`:** unchanged; the `cap_` prefix already gives each its own row and keeps it out of the all-blocked-names totals.
+ * **Tests:** `scripts/test_round733_cap_checks.py` (3, fake docker), `test_round732` assertion updated. Wired into `service-tests.yml`, manifest.
+ * **No trading change.** Read-only. Same P2 rule (3 sessions / 60 names / 15% RAN / mean close above charges 0.25 / worst dip inside the 1.5% stop).
+
 ## 9 Dec 2026 - Round 732 (E752): the names the entry cap turned down are priced and judged by the P2 rule (script only)
 
  * **Why:** the entry cap (`max_entries_per_day`) said no first at 12:03 / 10:28 / 11:29 IST on 7 / 8 / 9 Dec (82 / 787 / 529 rejections, 53 / 123 / 72 names). The gate reads price every gate-blocked name, but the risk engine's rejections were only counted, so whether the cap costs money stayed unproven for 3 days in a row.

@@ -98,9 +98,10 @@ docker compose exec -T real-trade-service python - --day "$DAY" < scripts/risk_r
 # stayed unproven. The names a risk check turned down (not entered that day), first rejection time, are priced like a gate's blocked names; the block is headed `gate cap_<name>` so
 # scripts/gate_rule_summary.py applies the same P2 rule to it (its own row, left out of the "all blocked names" totals). At most CAP_TOP names a day per check (default 40, earliest first).
 # round 733 (E753): on 10 Dec the entry cap did not bind at all (no max_entries_per_day rejection) while max_concurrent_positions did (551 rejections, 75 names, first at 10:12), and
-# cash_available_cap turned down 249 more. One binding check a day is not always the same one, so the three that bind are each priced: CAP_CHECKS="check:gate_name ..." to change them.
+# cash_available_cap turned down 249 more.
+# round 734 (E754): loss_streak_pause (156 / 159 rejections on 11 / 14 Dec) and capital_share_cap (27 / 78 on 10 / 14 Dec) bind on most days too, so the default prices five checks. One binding check a day is not always the same one, so the three that bind are each priced: CAP_CHECKS="check:gate_name ..." to change them.
 CAP_TOP="${CAP_TOP:-40}"
-CAP_CHECKS="${CAP_CHECKS:-max_entries_per_day:cap_max_entries max_concurrent_positions:cap_max_concurrent_positions cash_available_cap:cap_cash_available_cap}"
+CAP_CHECKS="${CAP_CHECKS:-max_entries_per_day:cap_max_entries max_concurrent_positions:cap_max_concurrent_positions cash_available_cap:cap_cash_available_cap loss_streak_pause:cap_loss_streak_pause capital_share_cap:cap_capital_share_cap}"
 for pair in $CAP_CHECKS; do
   chk="${pair%%:*}"; gname="${pair#*:}"
   echo; echo "################ gate $gname  day $DAY ################"

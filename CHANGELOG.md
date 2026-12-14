@@ -1,3 +1,11 @@
+## 15 Dec 2026 - Round 734 (E754): the default cap pricing covers five checks, adding loss_streak_pause and capital_share_cap (script only)
+
+ * **Found in the 11 and 14 Dec reviews (pasted):** `loss_streak_pause` bound on both days (156 / 159 rejections, 47 / 50 names, from 11:58 / 12:19) and `capital_share_cap` on 10 and 14 Dec (27 / 78, 31 names, 09:55-11:10), but only the three Round 733 checks were priced by default (loss_streak_pause needed `CAP_CHECKS` typed by hand on 11 Dec).
+ * **`scripts/gates_daily.sh`:** default `CAP_CHECKS` = entry cap, concurrent positions, cash, `loss_streak_pause:cap_loss_streak_pause`, `capital_share_cap:cap_capital_share_cap`. Narrow it with the env var as before. About 3-4 more minutes of Dhan pricing per review.
+ * **Tests:** `test_round733_cap_checks.py` now expects five blocks (fake docker). Nothing else changed; `gate_rule_summary.py` already handles any `cap_` gate.
+ * **What the 14 Dec data says (no change made):** the cap rows, 2-3 sessions each, are all below charges 0.25 after charges (entry cap -0.26% over 3 sessions / 110 names, cash -0.17%, concurrent -0.23%, loss streak -0.14%), so no binding check turns away names that would have paid. `NEAR_DAY_LOW` went back from LOOSEN to NO CALL. OR split flipped sign once 7 Dec left the window.
+ * **No trading change.** Read-only.
+
 ## 10 Dec 2026 - Round 733 (E753): all binding risk checks are priced, not only the entry cap (script only)
 
  * **Found in the Thu 10 Dec review:** `max_entries_per_day` did not bind at all (no rejection). The checks that did: `max_concurrent_positions` 551 rejections / 75 names (first 10:12, last 13:59) and `cash_available_cap` 249 / 42 names. Round 732 priced only the entry cap, so its row stayed at 1 session / 40 names.

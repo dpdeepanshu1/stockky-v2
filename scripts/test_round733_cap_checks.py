@@ -54,7 +54,9 @@ def test_each_binding_check_gets_its_own_gate_block_and_pricing_call():
     assert "################ gate cap_max_entries  day 2026-12-10" in o and "################ gate cap_max_concurrent_positions  day 2026-12-10" in o and "################ gate cap_cash_available_cap  day 2026-12-10" in o
     assert "(no names turned down by max_entries_per_day: nothing to price)" in o         # the cap that did not bind prices nothing and does not stop the next two
     assert "--syms AAA:10:12" in o and "--syms BBB:09:56" in o
-    assert log.count("--names-for") == 3 and "--top 40" in log
+    assert log.count("--names-for") == 5 and "--top 40" in log
+    assert "gate cap_loss_streak_pause  day 2026-12-10" in o and "gate cap_capital_share_cap  day 2026-12-10" in o
+    assert "--names-for loss_streak_pause" in log and "--names-for capital_share_cap" in log
 
 
 def test_cap_checks_can_be_narrowed_with_the_env_var():

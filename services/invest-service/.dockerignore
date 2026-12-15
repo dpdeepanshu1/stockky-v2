@@ -1,0 +1,31 @@
+# .dockerignore: keeps secrets, caches and tests out of the invest-service image (checked by services/api-gateway/tests/test_dockerignore.py).
+.git
+.gitignore
+.gitattributes
+.vscode
+.idea
+.DS_Store
+**/.DS_Store
+
+# secrets: configuration comes from the compose environment, never from the image
+.env
+.env.*
+**/oracle_wallet
+
+# Python caches / virtualenvs
+**/__pycache__
+**/*.pyc
+**/*.pyo
+.venv
+venv
+**/.venv*
+**/venv
+**/*.egg-info
+
+# tests + coverage output (never imported by the app)
+**/tests
+**/.pytest_cache
+.pytest_cache
+.coverage
+.coverage.*
+htmlcov

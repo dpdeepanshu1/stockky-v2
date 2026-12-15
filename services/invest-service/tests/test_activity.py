@@ -203,3 +203,84 @@ def test_a_failing_review_ends_the_job_with_the_error(monkeypatch):
         main.review()
     s = main.pipe.snapshot()
     assert s["ok"] is False and "feed down" in s["error"]
+
+
+def _series(n=300, step=0.5):
+    cl = [100 + i * step for i in range(n)]
+    return cl, [c + 1 for c in cl], [c - 1 for c in cl]
+
+
+def test_three_horizons_use_their_own_levels_and_the_old_two_are_unchanged():
+    cl, hi, lo = _series()
+    f = {"roe": 22, "roce": 25}
+    rows = {h: main.score_series("TCS", cl, hi, lo, h, f, {}) for h in main.HORIZONS}
+    assert [r["horizon"] for r in rows.values()] == ["short", "mid", "long"]
+    s, m, l = rows["short"], rows["mid"], rows["long"]
+    risk = lambda r: (r["buy_low"] + r["buy_high"]) / 2 - r["stop"]
+    assert risk(s) < risk(m) < risk(l)  # a short trade risks less than a mid one, a long one the most
+    assert s["target1"] - s["buy_high"] < m["target1"] - m["buy_high"]
+    assert "mom" in s["parts"] and "mom" not in m["parts"] and m["parts"] == main.score_series("TCS", cl, hi, lo, "mid", f, {})["parts"]
+    assert main.score_series("TCS", cl, hi, lo, "nonsense", f, {})["horizon"] == "mid"
+
+
+def test_short_term_buy_needs_the_price_above_the_50_day_average():
+    cl, hi, lo = _series()
+    cl2 = cl[:-10] + [cl[-11] - 12 - i for i in range(10)]  # a sharp fall: still above the 200-day average, below the 50-day
+    r = {h: main.score_series("TCS", cl2, [c + 1 for c in cl2], [c - 1 for c in cl2], h, {"roe": 22}, {}) for h in ("short", "mid")}
+    assert r["short"]["sig"]["above200"] and not r["short"]["sig"]["above50"]
+    assert r["short"]["state"] == "WAIT" and r["mid"]["state"] in ("BUY", "WAIT")
+
+
+def test_short_term_reasons_mention_the_fast_trend_and_the_rule():
+    cl, hi, lo = _series()
+    r = main.score_series("TCS", cl, hi, lo, "short", {"roe": 22, "roce": 25}, {})
+    ens = [x["en"] for x in messages.explain(r)]
+    assert any("50-day average" in t for t in ens) and any("Up " in t and "last month" in t for t in ens) and any("Short-term trade" in t for t in ens)
+    assert not any("Short-term trade" in x["en"] for x in messages.explain(main.score_series("TCS", cl, hi, lo, "mid", {"roe": 22}, {})))
+
+
+def test_short_term_holding_exits_faster_and_trails_tighter():
+    long_h = {"horizon": "long", "avg": 100, "stop": 88, "target": 140, "qty": 1}
+    short_h = {"horizon": "short", "avg": 100, "stop": 94, "target": 110, "qty": 1}
+    mid_h = {"horizon": "mid", "avg": 100, "stop": 88, "target": 140, "qty": 1}
+    assert main.exit_signal("X", short_h, 100, 30, "2026-50") == "WEAK_CONFIRMED"  # one weak week is enough
+    assert main.exit_signal("X", mid_h, 100, 30, "2026-50") == "WEAK"
+    short_h.update(high=100, risk=6); main.update_levels(short_h, 107)
+    mid_h.update(high=100, risk=12); main.update_levels(mid_h, 119)
+    assert short_h["stop"] == round(107 - 0.8 * 6, 2) and mid_h["stop"] == round(119 - 1.2 * 12, 2)
+    assert main.start_levels(None, 200, "short") == {"horizon": "short", "stop": 188.0, "score": None, "target": 220.0}
+    assert main.start_levels(None, 200, "mid")["stop"] == 176.0
+
+
+def test_one_download_per_stock_scores_every_horizon(monkeypatch):
+    calls = []
+    cl, hi, lo = _series()
+    def fake_http(url, body=None, timeout=45):
+        calls.append(url)
+        if "/history/" in url:
+            return {"candles": [{"close": c, "high": h, "low": l} for c, h, l in zip(cl, hi, lo)]}
+        return {"roe": 22, "roce": 25}
+    monkeypatch.setattr(main, "http", fake_http)
+    with main.fetch_cache():
+        got = {h: main.analyze("TCS", h) for h in main.HORIZONS}
+    assert len(calls) == 3 and all(got.values())  # history, fundamentals, news once
+    calls.clear()
+    main.analyze("TCS", "mid"); main.analyze("TCS", "long")
+    assert len(calls) == 6  # outside the block nothing is cached
+
+
+def test_plan_and_ideas_accept_short_and_fall_back_to_mid_for_nonsense(monkeypatch):
+    seen = []
+    monkeypatch.setattr(main, "ranked", lambda h: seen.append(h) or [])
+    main.get_plan(1000, "short"); main.get_plan(1000, "weird"); main.ideas("short")
+    assert seen == ["short", "mid", "short"]
+
+
+def test_trade_records_the_short_horizon(monkeypatch):
+    main.save("holdings", {}); main.save("ledger", []); main.save("cash", 100000)
+    monkeypatch.setattr(main, "http", lambda *a, **k: None)
+    main.trade({"symbol": "TCS", "side": "BUY", "qty": 2, "price": 100, "horizon": "short"})
+    h = main.load("holdings", {})["TCS"]
+    assert h["horizon"] == "short" and h["stop"] == 94.0 and h["target"] == 110.0
+    for k, v in (("holdings", {}), ("ledger", []), ("cash", 0), ("realized", 0), ("fees", 0), ("dividends", 0), ("undo", None)):
+        main.save(k, v)  # the other test files start from the state they find

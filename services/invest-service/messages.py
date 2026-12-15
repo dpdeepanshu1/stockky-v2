@@ -52,6 +52,11 @@ M = {
     "r_nogolden": ("50-day average is below the 200-day average: the trend is not confirmed", "50-din ka average 200-din se neeche hai: trend pakka nahi"),
     "r_up3m": ("Higher than 3 months ago", "3 mahine pehle se upar hai"),
     "r_down3m": ("Lower than 3 months ago", "3 mahine pehle se neeche hai"),
+    "r_above50": ("Price is above its 50-day average: short-term trend is up", "Price 50-din ke average se upar hai: chhota trend upar hai"),
+    "r_below50": ("Price is below its 50-day average: short-term trend is down", "Price 50-din ke average se neeche hai: chhota trend neeche hai"),
+    "r_up1m": ("Up {v}% in the last month: momentum is positive", "Pichle 1 mahine me {v}% upar: momentum achha hai"),
+    "r_down1m": ("Down {v}% in the last month: momentum is negative", "Pichle 1 mahine me {v}% neeche: momentum kamzor hai"),
+    "r_short_rule": ("Short-term trade (weeks): tighter stop, nearer targets, sell if the score stays weak for one week", "Short term trade (kuch hafte): chhota stop, paas ke target, score ek hafta kamzor rahe to bech do"),
     "r_dd_small": ("Fell only {dd}% from its peak in the last year: steady", "Pichle saal peak se sirf {dd}% gira: sthir"),
     "r_dd_big": ("Fell {dd}% from its peak in the last year: volatile", "Pichle saal peak se {dd}% gira: utaar-chadhaav zyada"),
     "r_roe_good": ("Return on equity {v:g}%: the company earns well on shareholder money", "Return on equity {v:g}%: company shareholder ke paise par accha kamati hai"),
@@ -98,6 +103,12 @@ def explain(r, limits=None):
     sig, f, news = r.get("sig") or {}, r.get("facts") or {}, r.get("news") or {}
     if "above200" in sig and r.get("sma200"):
         add("good" if sig["above200"] else "warn", "r_above200" if sig["above200"] else "r_below200", p=r.get("price"), avg=r["sma200"])
+    if r.get("horizon") == "short":
+        if "above50" in sig:
+            add("good" if sig["above50"] else "warn", "r_above50" if sig["above50"] else "r_below50")
+        mom = _num((r.get("parts") or {}).get("mom"))
+        if mom is not None and abs(mom - 50) >= 5:
+            add("good" if mom > 50 else "warn", "r_up1m" if mom > 50 else "r_down1m", v=round(abs(mom - 50) / 4, 1))
     if "golden" in sig:
         add("good" if sig["golden"] else "warn", "r_golden" if sig["golden"] else "r_nogolden")
     if "up3m" in sig:
@@ -143,6 +154,8 @@ def explain(r, limits=None):
         mid = (r["buy_low"] + r["buy_high"]) / 2
         if mid > 0 and r["stop"] < mid:
             add("info", "r_levels", stop=r["stop"], risk=round(100 * (mid - r["stop"]) / mid, 1), t1=r["target1"], t2=r["target2"])
+    if r.get("horizon") == "short":
+        add("info", "r_short_rule")
     if r.get("sector") == "ETF" and limits and limits.get("etf_pct") is not None:
         add("info", "r_etf", pct=limits["etf_pct"])
     order = {"good": 0, "warn": 1, "info": 2}

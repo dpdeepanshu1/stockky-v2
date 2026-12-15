@@ -113,15 +113,55 @@ def too_close(sym, others):
     m = closest(sym, others)[0]
     return m if m and m["corr"] > cfg()["max_corr_pct"] / 100 else None
 
-def analyze(sym, horizon="mid", light=False):
+# The three holding periods and every rule that depends on them, in one place.
+#   weights: how much each part of the score counts (parts not listed count 1)
+#   atr / floor: stop = the lower of (buy low - atr x ATR) and (buy low x floor); t1 / t2: targets in multiples of the risk
+#   fallback_*: levels when no analysis is available; trail_*: the stop starts trailing after trail_at x risk and follows by trail x risk
+#   confirm: weak weeks in a row before a sell is confirmed; after_target: the new target after a sale at the target
+HORIZONS = ("short", "mid", "long")
+HZ = {
+    "short": {"weights": {"trend": 3, "mom": 2, "news": 2, "risk": 2}, "atr": 1.5, "floor": 0.93, "t1": 1.5, "t2": 2.5, "fallback_stop": 0.94, "fallback_target": 1.10,
+              "trail_at": 1.0, "trail": 0.8, "confirm": 1, "after_target": 1.08},
+    "mid": {"weights": {"trend": 3, "news": 1}, "atr": 2.5, "floor": 0.88, "t1": 2.0, "t2": 3.5, "fallback_stop": 0.88, "fallback_target": 1.20,
+            "trail_at": 1.5, "trail": 1.2, "confirm": 2, "after_target": 1.15},
+    "long": {"weights": {"roe": 2, "roce": 2, "profit": 2, "sales": 2, "value": 2}, "atr": 4.0, "floor": 0.82, "t1": 2.0, "t2": 3.5, "fallback_stop": 0.88, "fallback_target": 1.20,
+             "trail_at": 1.5, "trail": 1.2, "confirm": 2, "after_target": 1.15},
+}
+
+def horizon_of(x):
+    return x if x in HZ else "mid"
+
+_ctx = threading.local()
+
+class fetch_cache:
+    """Inside this block a stock's history, fundamentals and news are downloaded once, however many horizons score it."""
+    def __enter__(self):
+        _ctx.raw = {}
+    def __exit__(self, *exc):
+        _ctx.raw = None
+
+def _fetch(sym, light):
+    cache = getattr(_ctx, "raw", None)
+    if cache is not None and not light and sym in cache:
+        return cache[sym]
     q = urllib.parse.quote(sym, safe="")
     c = [x for x in (http(f"{MD}/history/{q}?period=2y") or {}).get("candles", []) if num(x.get("close"))]
-    if len(c) < 200:
+    res = None
+    if len(c) >= 200:
+        etf = UNIVERSE.get(sym) == "ETF"
+        f = {} if etf or light else (http(f"{MD}/fundamentals/{q}") or {})
+        n = {} if etf or light else (http(f"{AN}/news/analyze/{q}", timeout=60) or {})
+        res = (c, f, n)
+    if cache is not None and not light:
+        cache[sym] = res
+    return res
+
+def analyze(sym, horizon="mid", light=False):
+    got = _fetch(sym, light)
+    if not got:
         return None
+    c, f, n = got
     remember_returns(sym, c)
-    etf = UNIVERSE.get(sym) == "ETF"
-    f = {} if etf or light else (http(f"{MD}/fundamentals/{q}") or {})
-    n = {} if etf or light else (http(f"{AN}/news/analyze/{q}", timeout=60) or {})
     return score_series(sym, [x["close"] for x in c], [x["high"] for x in c], [x["low"] for x in c], horizon, f, n)
 
 def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknown=True):
@@ -134,9 +174,17 @@ def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknow
     peak, dd = year[0], 0
     for v in year:
         peak = max(peak, v); dd = max(dd, 1 - v / peak)
-    sig = {"above200": p > s200, "golden": s50 > s200, "up3m": p > cl[-63], "up1y": p > cl[-252 if len(cl) >= 252 else 0]}
-    trend = 25 * sig["above200"] + 25 * sig["golden"] + 25 * sig["up3m"] + 25 * sig["up1y"]
+    horizon = horizon_of(horizon)
+    hz = HZ[horizon]
+    sig = {"above200": p > s200, "golden": s50 > s200, "up3m": p > cl[-63], "up1y": p > cl[-252 if len(cl) >= 252 else 0],
+           "above50": p > s50, "up1m": p > cl[-21]}
+    if horizon == "short":  # weeks: the fast average and the last month matter, the 1-year view does not
+        trend = 25 * sig["above50"] + 25 * sig["above200"] + 25 * sig["up1m"] + 25 * sig["up3m"]
+    else:
+        trend = 25 * sig["above200"] + 25 * sig["golden"] + 25 * sig["up3m"] + 25 * sig["up1y"]
     parts = {"trend": trend, "risk": max(0, 100 - dd * 250)}
+    if horizon == "short":
+        parts["mom"] = max(0, min(100, 50 + (p / cl[-21] - 1) * 400))  # +5% in a month = 70, -5% = 30
     def add(name, key, fn):
         v = num(f.get(key))
         if v is not None:
@@ -150,18 +198,19 @@ def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknow
     add("pledge", "promoter_pledging", lambda v: 100 - v * 2)
     if num(n.get("news_score")) is not None and n.get("headline_count"):
         parts["news"] = n["news_score"]
-    w = {"trend": 3, "news": 1} if horizon == "mid" else {"roe": 2, "roce": 2, "profit": 2, "sales": 2, "value": 2}
+    w = hz["weights"]
     score = sum(v * w.get(k, 1) for k, v in parts.items()) / sum(w.get(k, 1) for k in parts)
     capped = bool(cap_unknown and not etf and not f.get("roe") and score > 60)
     if cap_unknown and not etf and not f.get("roe"):
         score = min(score, 60)  # fundamentals unknown: never a top pick
     anchor = min(p, s50)
-    lo, hi = max(anchor - atr, s200), max(anchor + 0.5 * atr, s200 * 1.02)
-    stop = max(lo - (2.5 if horizon == "mid" else 4) * atr, lo * (0.88 if horizon == "mid" else 0.82))
+    lo, hi = max(anchor - (0.5 if horizon == "short" else 1) * atr, s200), max(anchor + 0.5 * atr, s200 * 1.02)
+    stop = max(lo - hz["atr"] * atr, lo * hz["floor"])
     risk = (lo + hi) / 2 - stop
+    wait = p < s200 or (horizon == "short" and p < s50)  # a short-term buy needs the price above both averages
     return {"symbol": sym, "sector": UNIVERSE.get(sym, "Other"), "price": round(p, 2), "score": round(score), "buy_low": round(lo, 2), "buy_high": round(hi, 2),
-            "stop": round(stop, 2), "target1": round(hi + 2 * risk, 2), "target2": round(hi + 3.5 * risk, 2),
-            "weak": p < s200, "state": "WAIT" if p < s200 else "BUY" if p <= hi * 1.005 else "WAIT", "parts": {k: round(v) for k, v in parts.items()},
+            "stop": round(stop, 2), "target1": round(hi + hz["t1"] * risk, 2), "target2": round(hi + hz["t2"] * risk, 2),
+            "horizon": horizon, "weak": p < s200, "state": "WAIT" if wait else "BUY" if p <= hi * 1.005 else "WAIT", "parts": {k: round(v) for k, v in parts.items()},
             "sig": sig, "sma50": round(s50, 2), "sma200": round(s200, 2), "dd": round(dd * 100), "capped": capped,
             "facts": {k: v for k in ("roe", "roce", "debt_to_equity", "revenue_growth", "earnings_growth", "pe_ratio", "promoter_pledging") if (v := num(f.get(k))) is not None},
             "news": {"score": n["news_score"], "count": n.get("headline_count")} if "news" in parts else {}}
@@ -207,7 +256,7 @@ def build_shortlist(top=60, owned=False):
 def full_scan():
     """The Scan button: prices for every stock, then the deep analysis of the shortlist, one job on the page."""
     held = load("holdings", {})
-    horizons = sorted({"mid"} | {x["horizon"] for x in held.values()})
+    horizons = list(HORIZONS)
     guess = len(set(CORE) | set(held) | set(load("watch", []))) + 60
     if not pipe.begin("scan", [("prices", len(UNIVERSE)), ("deep", guess * len(horizons))]):
         return
@@ -226,8 +275,9 @@ def deep_pass(horizons, names):
     total = len(names) * len(horizons)
     pipe.start("deep", total); pipe.log("log_deep_start", total=total, names=len(names))
     began, rows = time.time(), 0
-    for h in horizons:
-        rows += len(scan(h, names, lambda s: pipe.step("deep", s)))
+    with fetch_cache():
+        for h in horizons:
+            rows += len(scan(h, names, lambda s: pipe.step("deep", s)))
     pipe.finish("deep"); pipe.log("log_deep_done", "ok", rows=rows, took=activity.clock_text(time.time() - began))
 
 def start_build():
@@ -260,7 +310,8 @@ def tracked_scan(horizon):
     began = time.time()
     try:
         pipe.start("deep", len(names)); pipe.log("log_deep_start", total=len(names), names=len(names))
-        rows = scan(horizon, names, lambda s: pipe.step("deep", s))
+        with fetch_cache():
+            rows = scan(horizon, names, lambda s: pipe.step("deep", s))
         pipe.finish("deep"); pipe.log("log_deep_done", "ok", rows=len(rows), took=activity.clock_text(time.time() - began))
         pipe.end(True)
         return rows
@@ -348,11 +399,12 @@ def plan(budget, horizon):
 def update_levels(h, price):
     """Move the stop up as the price rises. It never moves down."""
     h["high"] = max(h.get("high", h["avg"]), price)
+    z = HZ[horizon_of(h.get("horizon"))]
     h.setdefault("risk", h["avg"] - h["stop"] if h["stop"] < h["avg"] else h["avg"] * 0.12)
     if price >= h["avg"] + (h["target"] - h["avg"]) / 2:
         h["stop"] = max(h["stop"], h["avg"])  # half way to target: stop moves to cost
-    if price >= h["avg"] + 1.5 * h["risk"]:
-        h["stop"] = max(h["stop"], h["avg"], round(h["high"] - 1.2 * h["risk"], 2))  # trailing stop
+    if price >= h["avg"] + z["trail_at"] * h["risk"]:
+        h["stop"] = max(h["stop"], h["avg"], round(h["high"] - z["trail"] * h["risk"], 2))  # trailing stop (tighter for short term)
 
 def exit_signal(sym, h, price, score, week):
     """STOP, TARGET, WEAK (first week), WEAK_CONFIRMED or None. Also records the weak weeks on `h`."""
@@ -363,23 +415,24 @@ def exit_signal(sym, h, price, score, week):
     if price >= h["target"]:
         return "TARGET"
     if weak:
-        return "WEAK" if len(h["weak_weeks"]) < 2 else "WEAK_CONFIRMED"
+        return "WEAK" if len(h["weak_weeks"]) < HZ[horizon_of(h.get("horizon"))]["confirm"] else "WEAK_CONFIRMED"
     return None
 
 def after_target_sale(h, price):
     """A sale at or above the target raises the target and protects the cost."""
     if price >= h["target"]:
-        h["target"] = round(price * 1.15, 2); h["stop"] = max(h["stop"], h["avg"])
+        h["target"] = round(price * HZ[horizon_of(h.get("horizon"))]["after_target"], 2); h["stop"] = max(h["stop"], h["avg"])
 
 def start_levels(a, price, horizon):
     """Stop and target saved with a new holding."""
-    return {"horizon": horizon, "stop": a["stop"] if a and a["stop"] < price else round(price * 0.88, 2), "score": a["score"] if a else None,
-            "target": a["target1"] if a and a["target1"] > price else round(price * 1.2, 2)}
+    z = HZ[horizon_of(horizon)]
+    return {"horizon": horizon, "stop": a["stop"] if a and a["stop"] < price else round(price * z["fallback_stop"], 2), "score": a["score"] if a else None,
+            "target": a["target1"] if a and a["target1"] > price else round(price * z["fallback_target"], 2)}
 
 def review(owned=False):
     """Today's advice. `owned`: a scheduled run already began the job and its stages."""
     held = load("holdings", {})
-    horizons = sorted({"mid"} | {x["horizon"] for x in held.values()})
+    horizons = list(HORIZONS)
     names = shortlist()
     mine = not owned and pipe.begin("review", [("deep", max(1, len(names) * len(horizons))), ("advice", 1)])
     track = owned or mine
@@ -399,13 +452,15 @@ def _review(held, horizons, names, track):
         deep_total = len(names) * len(horizons)
         pipe.start("deep", deep_total); pipe.log("log_deep_start", total=deep_total, names=len(names))
     began = time.time()
-    scans = {h: {r["symbol"]: r for r in scan(h, names, (lambda s: pipe.step("deep", s)) if track else None)} for h in horizons}
+    with fetch_cache():
+        scans = {h: {r["symbol"]: r for r in scan(h, names, (lambda s: pipe.step("deep", s)) if track else None)} for h in horizons}
     if track:
         pipe.finish("deep"); pipe.log("log_deep_done", "ok", rows=sum(len(v) for v in scans.values()), took=activity.clock_text(time.time() - began))
         pipe.start("advice", 1); pipe.log("log_advice_start")
     live = {x["symbol"].split(".")[0]: x.get("price") for x in (http(f"{MD}/quotes/bulk", {"symbols": list(held)}) or {}).get("quotes", [])} if held else {}
     for s, h in held.items():
-        a = scans[h["horizon"]].get(s) or analyze(s, h["horizon"])
+        hz = horizon_of(h["horizon"])
+        a = scans[hz].get(s) or analyze(s, hz)
         price = num(live.get(s)) or (a or {}).get("price")
         if not price:
             why = say("no_price")
@@ -428,7 +483,7 @@ def _review(held, horizons, names, track):
             act, why = "WEAK", say("weak_once", score=score)
         elif signal == "WEAK_CONFIRMED":
             others = [x for x in held if x != s]
-            best = next((r for r in scans[h["horizon"]].values() if r["state"] == "BUY" and r["symbol"] not in held and r["sector"] != "ETF"
+            best = next((r for r in scans[hz].values() if r["state"] == "BUY" and r["symbol"] not in held and r["sector"] != "ETF"
                          and r["score"] >= score + 20 and not too_close(r["symbol"], others)), None)
             act, why = ("SWITCH", say("switch", score=score, best=best["symbol"], best_score=best["score"])) if best else ("SELL", say("weak_sell", score=score))
         elif score is not None and h.get("score") and h["score"] - score >= 20:
@@ -514,7 +569,7 @@ def run_auto(slot):
     c = load("shortlist", {})
     stale = time.time() - c.get("ts", 0) > 6 * 3600
     held = load("holdings", {})
-    horizons = sorted({"mid"} | {x["horizon"] for x in held.values()})
+    horizons = list(HORIZONS)
     names = list(dict.fromkeys(CORE + list(held) + load("watch", []) + c.get("symbols", [])))
     stages = ([("prices", len(UNIVERSE))] if stale else []) + [("deep", max(1, len(names) * len(horizons))), ("advice", 1)]
     if not pipe.begin("auto", stages):
@@ -795,11 +850,11 @@ def set_settings(changes: dict):
     return cfg()
 
 @app.get("/plan", dependencies=A)
-def get_plan(budget: float = 10000, horizon: str = "mid"): return plan(max(budget, 0), "long" if horizon == "long" else "mid")
+def get_plan(budget: float = 10000, horizon: str = "mid"): return plan(max(budget, 0), horizon_of(horizon))
 
 @app.get("/analyze/{symbol}", dependencies=A)
 def get_one(symbol: str, horizon: str = "mid"):
-    a = analyze(symbol.upper().strip(), "long" if horizon == "long" else "mid")
+    a = analyze(symbol.upper().strip(), horizon_of(horizon))
     if not a: raise HTTPException(404, "Data nahi mila (200 din ki history chahiye)")
     match, complete = closest(a["symbol"], load("holdings", {}))
     return {**a, "similar": match, "note": None if complete else "correlation poora check nahi ho saka (data kam)"}
@@ -811,7 +866,7 @@ def trade(t: dict):
         assert s and qty > 0 and price > 0 and side in ("BUY", "SELL")
     except Exception:
         raise HTTPException(400, "symbol, qty aur price sahi bharo")
-    hz = "long" if t.get("horizon") == "long" else "mid"
+    hz = horizon_of(t.get("horizon"))
     day = parse_date(t.get("date"))
     if day and day.date() == datetime.now(IST).date():
         day = None
@@ -895,4 +950,4 @@ def watch(symbol: str):
 
 @app.get("/ideas", dependencies=A)
 def ideas(horizon: str = "mid"):
-    return [{**r, "reasons": explain(r)} for r in ranked("long" if horizon == "long" else "mid")[:15]]
+    return [{**r, "reasons": explain(r)} for r in ranked(horizon_of(horizon))[:15]]

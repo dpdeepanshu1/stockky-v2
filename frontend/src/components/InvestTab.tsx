@@ -153,8 +153,9 @@ export default function InvestTab() {
       {tab === "plan" && <Card title={t("plan_title")}>
         <div className="grid grid-cols-2 gap-2">
           <Field label={t("f_budget")} value={f.budget} onChange={set("budget")} />
-          <Field label={t("f_horizon")} as="select" value={f.horizon} onChange={set("horizon")}><option value="mid">{t("h_mid")}</option><option value="long">{t("h_long")}</option></Field>
+          <Field label={t("f_horizon")} as="select" value={f.horizon} onChange={set("horizon")}><option value="short">{t("h_short")}</option><option value="mid">{t("h_mid")}</option><option value="long">{t("h_long")}</option></Field>
         </div>
+        <p className="text-mist">{t(`h_hint_${f.horizon === "short" || f.horizon === "long" ? f.horizon : "mid"}` as TextKey)}</p>
         <Btn primary disabled={busy} onClick={() => run(async () => { setPlan(await call(`/plan?budget=${Number(f.budget) || 0}&horizon=${f.horizon}`)); poke.current(); })}>{t("suggest_btn")}</Btn>
         {plan && <>
           {plan.positions.map((r: any) => <PickCard key={r.symbol} lang={lang} r={r} actions={fill(r)} />)}
@@ -234,7 +235,7 @@ export default function InvestTab() {
           {Object.keys(st?.holdings || {}).length === 0 && <p className="text-mist">{t("no_holdings")}</p>}
           {Object.entries<any>(st?.holdings || {}).map(([s, h]) => (
             <div key={s} className="grid grid-cols-3 gap-2">
-              <p><b>{s}</b><br />{h.qty} @ ₹{h.avg} ({h.horizon})</p>
+              <p><b>{s}</b><br />{h.qty} @ ₹{h.avg} ({t(`h_${h.horizon === "short" || h.horizon === "long" ? h.horizon : "mid"}` as TextKey)})</p>
               <Field label={t("stop")} key={`s${h.stop}`} defaultValue={h.stop} onBlur={(e: any) => edit(s, "stop", h.stop, e.target.value)} />
               <Field label={t("target")} key={`t${h.target}`} defaultValue={h.target} onBlur={(e: any) => edit(s, "target", h.target, e.target.value)} />
             </div>

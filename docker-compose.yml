@@ -815,9 +815,18 @@ services:
       SESSION_SECRET_REAL_TRADE: ${SESSION_SECRET_REAL_TRADE:-}
       SESSION_SECRET_POSITION_STOCKS: ${SESSION_SECRET_POSITION_STOCKS:-}
       MARKET_DATA_URL: http://market-data-service:8001
+      ANALYSIS_URL: http://analysis-intelligence-service:8000
+      NOTIFICATION_URL: http://notification-scheduler-service:8000
       INVEST_SLOTS: ${INVEST_SLOTS:-08:45,09:25,12:30,15:05,16:10}
     volumes:
       - invest-data:/data/invest
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8013/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging: *default-logging
     restart: unless-stopped
     mem_limit: 400m
 

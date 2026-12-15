@@ -50,7 +50,7 @@ def http(url, body=None, timeout=45):
         return None
 
 def num(x):
-    return float(x) if isinstance(x, (int, float)) and x == x else None
+    return float(x) if isinstance(x, (int, float)) and x == x and abs(x) != float("inf") else None
 
 def num_text(x):
     """Positive number from a form field, else None."""
@@ -80,7 +80,7 @@ def returns(sym):
     c = returns_cache.get(sym)
     if not c or time.time() - c[0] > 43200:
         q = urllib.parse.quote(sym, safe="")
-        remember_returns(sym, [x for x in (http(f"{MD}/history/{q}?period=2y") or {}).get("candles", []) if num(x.get("close"))])
+        remember_returns(sym, [x for x in (http(f"{MD}/history/{q}?period=2y", timeout=20) or {}).get("candles", []) if num(x.get("close"))])
     return returns_cache.get(sym, (0, {}))[1]
 
 def correlation(a, b):
@@ -145,7 +145,7 @@ def _fetch(sym, light):
     if cache is not None and not light and sym in cache:
         return cache[sym]
     q = urllib.parse.quote(sym, safe="")
-    c = [x for x in (http(f"{MD}/history/{q}?period=2y") or {}).get("candles", []) if num(x.get("close"))]
+    c = [x for x in (http(f"{MD}/history/{q}?period=2y") or {}).get("candles", []) if (num(x.get("close")) or 0) > 0]
     res = None
     if len(c) >= 200:
         etf = UNIVERSE.get(sym) == "ETF"
@@ -162,7 +162,10 @@ def analyze(sym, horizon="mid", light=False):
         return None
     c, f, n = got
     remember_returns(sym, c)
-    return score_series(sym, [x["close"] for x in c], [x["high"] for x in c], [x["low"] for x in c], horizon, f, n)
+    try:  # a candle without high / low, or a zero price, skips this one stock instead of stopping the whole scan
+        return score_series(sym, [x["close"] for x in c], [num(x.get("high")) or x["close"] for x in c], [num(x.get("low")) or x["close"] for x in c], horizon, f, n)
+    except (ArithmeticError, IndexError, KeyError, TypeError, ValueError):
+        return None
 
 def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknown=True):
     """Score and price levels from at least 200 daily bars. The app and backtest.py both use this."""
@@ -244,7 +247,7 @@ def build_shortlist(top=60, owned=False):
                 pipe.log("log_prices_fail", "err", got=got, total=total); pipe.fail("prices", progress["error"])
             return
         save("shortlist", {"ts": time.time(), "count": got, "symbols": [s for _, s in sorted(found, reverse=True)[:top]]})
-        save("scan:mid", {}); save("scan:long", {})
+        # old rankings stay until the deep analysis replaces them: the pages keep working during a scan
         if track:
             pipe.finish("prices"); pipe.log("log_prices_done", "ok", got=got, total=total, up=len(found))
     finally:
@@ -301,27 +304,14 @@ def scan(horizon, names=None, on_step=None):
         save("scan:" + horizon, {"ts": time.time(), "rows": sorted(rows, key=lambda r: -r["score"])})
     return rows
 
-def tracked_scan(horizon):
-    """A scan the page asked for (plan, ideas): shown on the page as a job of its own when nothing else is running."""
-    names = shortlist()
-    mine = pipe.begin("deep", [("deep", len(names))])
-    if not mine:
-        return scan(horizon, names)
-    began = time.time()
-    try:
-        pipe.start("deep", len(names)); pipe.log("log_deep_start", total=len(names), names=len(names))
-        with fetch_cache():
-            rows = scan(horizon, names, lambda s: pipe.step("deep", s))
-        pipe.finish("deep"); pipe.log("log_deep_done", "ok", rows=len(rows), took=activity.clock_text(time.time() - began))
-        pipe.end(True)
-        return rows
-    except Exception as e:
-        pipe.log("log_error", "err", error=str(e)[:150]); pipe.end(False, str(e))
-        raise
-
 def ranked(horizon):
+    """Ranking for a page or the advice run. Never scans inside the call (that held a server thread for minutes and the page got HTTP 504):
+    serves the saved ranking even when old, and starts a background scan when it is missing or old. [] when there is no ranking yet."""
     c = load("scan:" + horizon, {})
-    return c["rows"] if c and time.time() - c["ts"] < 43200 else tracked_scan(horizon)
+    rows = c.get("rows") if c else None
+    if (not rows or time.time() - c["ts"] >= 43200) and not pipe.running() and not progress["running"]:
+        start_build()
+    return rows or []
 
 def fee(side, value):
     return round(value * 0.0012 + (14.75 if side == "SELL" else 0), 2)  # estimate: STT, exchange, stamp, DP
@@ -392,9 +382,11 @@ def plan(budget, horizon):
     for r in picks:
         add(r, share if r["sector"] == "Other" else min(share, c["max_sector_pct"] / 100 * total - value.get(r["sector"], 0)))
     note = {"en": "", "hi": ""}
-    if not out and budget >= MIN_ORDER:
+    if not rows:
+        note = say("note_building")
+    elif not out and budget >= MIN_ORDER:
         note = say("note_weak_market", days=WEAK_DAYS, pct=c["weak_deploy_pct"]) if weak and room_left < MIN_ORDER else say("note_nothing")
-    return {"budget": budget, "horizon": horizon, "positions": out, "cash_left": round(left, 2), "weak_market": weak, "skipped": skipped[:10], "note": note["hi"], "note_en": note["en"]}
+    return {"budget": budget, "horizon": horizon, "positions": out, "cash_left": round(left, 2), "weak_market": weak, "building": not rows, "skipped": skipped[:10], "note": note["hi"], "note_en": note["en"]}
 
 def update_levels(h, price):
     """Move the stop up as the price rises. It never moves down."""
@@ -590,18 +582,21 @@ def run_auto(slot):
 
 def scheduler():
     while True:
-        key = due(datetime.now(IST), load("last_run", ""))
-        if key:
-            save("last_run", key)
-            run_auto(key.split()[-1])
+        try:
+            key = due(datetime.now(IST), load("last_run", ""))
+            if key:
+                save("last_run", key)
+                run_auto(key.split()[-1])
+        except Exception as e:  # one bad run or a bad slots setting must not end the scheduler for good
+            print("scheduler error:", e)
         time.sleep(20)
 
 def admin(authorization: str = Header(default="")):
     try:
-        c = session_keys.decode(authorization.split(" ", 1)[1], ("real-trade", "position-stocks"), legacy=(os.getenv("SESSION_SECRET", "") or "").strip())
+        c = session_keys.decode(authorization.split(" ", 1)[1].strip(), ("real-trade", "position-stocks"), legacy=(os.getenv("SESSION_SECRET", "") or "").strip(), options={"require": ["exp"]})
     except Exception:
         raise HTTPException(401, "admin login required")
-    if c.get("admin", True) is not True or c.get("role", "admin") != "admin" or not (c.get("sub") or c.get("admin")):
+    if c.get("admin", True) is not True or c.get("role", "admin") != "admin" or not (isinstance(c.get("sub"), str) and c["sub"].strip() or c.get("admin") is True):
         raise HTTPException(403, "admin only")
 
 app = FastAPI(on_startup=[lambda: threading.Thread(target=scheduler, daemon=True).start()])
@@ -813,8 +808,12 @@ def corporate(c: dict):
     return held
 
 def money(kind, amount, symbol=""):
+    if amount > 1e10:
+        raise HTTPException(400, "amount bahut bada hai")
     with lock:
         cash, div = load("cash", 0), load("dividends", 0)
+        if kind == "WITHDRAW" and amount > cash + 0.005:
+            raise HTTPException(400, "Cash se zyada nahi nikal sakte")
         save("undo", snapshot("cash", "dividends"))
         save("cash", round(cash + (-amount if kind == "WITHDRAW" else amount), 2))
         if kind == "DIVIDEND":
@@ -850,7 +849,9 @@ def set_settings(changes: dict):
     return cfg()
 
 @app.get("/plan", dependencies=A)
-def get_plan(budget: float = 10000, horizon: str = "mid"): return plan(max(budget, 0), horizon_of(horizon))
+def get_plan(budget: float = 10000, horizon: str = "mid"):
+    ok = budget == budget and abs(budget) != float("inf")  # nan / inf would crash the share count
+    return plan(min(max(budget, 0), 1e9) if ok else 0, horizon_of(horizon))
 
 @app.get("/analyze/{symbol}", dependencies=A)
 def get_one(symbol: str, horizon: str = "mid"):
@@ -903,6 +904,7 @@ def trade(t: dict):
 
 @app.put("/holding/{symbol}", dependencies=A)
 def edit(symbol: str, e: dict):
+    symbol = symbol.upper().strip()
     with lock:
         held = load("holdings", {})
         if symbol not in held: raise HTTPException(404, "not held")

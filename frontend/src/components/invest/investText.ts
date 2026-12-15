@@ -95,6 +95,7 @@ const T = {
   watchlist: ["Watchlist", "Watchlist"],
   top_title: ["Top ranked stocks", "Top ranked stocks"],
   show_btn: ["Show", "Dikhao"],
+  top_building: ["No ranking yet: it is being built in the background. Press Show again in a few minutes.", "Abhi ranking nahi hai: background me ban rahi hai. Kuch minute baad dobara Dikhao dabao."],
   top_none: ["Press Show to list the best ranked stocks with their reasons.", "Dikhao dabao: sabse achhe ranked stocks wajah ke saath dikhenge."],
   // money
   money_title: ["Cash {cash}, booked profit {profit}", "Cash {cash}, book kiya profit {profit}"],

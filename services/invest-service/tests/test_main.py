@@ -15,8 +15,14 @@ def fake(url, body=None, timeout=45):
 
 def test_flow(monkeypatch):
     monkeypatch.setattr(main, "http", fake)
+    started = []
+    monkeypatch.setattr(main, "start_build", lambda: started.append(1))
+    main.save("scan:mid", {})
+    p = main.plan(10000, "mid")  # no ranking yet: the page must not scan inside the request, it answers "building" and starts a background build
+    assert p["building"] and not p["positions"] and started
+    main.scan("mid", ["TCS", "HDFCBANK", "RELIANCE", "NIFTYBEES"])
     p = main.plan(10000, "mid")
-    assert p["positions"] and 0 <= p["cash_left"] < 10000
+    assert not p["building"] and p["positions"] and 0 <= p["cash_left"] < 10000
     main.add_cash({"amount": 10000})
     main.trade({"symbol": "TCS", "side": "BUY", "qty": 5, "price": 100})
     assert main.state()["cash"] == 9499.4

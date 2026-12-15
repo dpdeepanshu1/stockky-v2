@@ -183,6 +183,13 @@ def _format_alert(drift: list) -> str:
             if d.get("cause") == EDIS_CAUSE:
                 lines.append(f"   ↳ cause: Dhan refuses to sell {d['symbol']} until CDSL eDIS/TPIN is authorised. "
                              "Open the Dhan app -> Verify Holdings and enter the TPIN; the exit retries on its own afterwards.")
+    try:
+        import config
+        _h = int(getattr(config, "RECONCILE_INVISIBLE_ORDER_HOURS", 24) or 0)
+    except Exception:  # noqa: BLE001
+        _h = 0
+    if _h and any(d.get("kind") == "stale_order" and int(d.get("age_minutes") or 0) >= _h * 60 for d in drift):
+        lines.append(f"An order older than {_h} h is no longer at Dhan (DAY orders end at the close): the next cycle closes it on its own and, for a SELL the broker never filled, puts the position back under its stop / target watch.")
     lines.append("Check Orders / Positions; the per-cycle sync handles the first two kinds on its own once past the guard window.")
     return "\n".join(lines)
 

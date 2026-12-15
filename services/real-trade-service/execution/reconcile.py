@@ -414,6 +414,92 @@ async def _off(fn, *args, **kwargs):
     return await asyncio.to_thread(fn, *args, **kwargs)
 
 
+def _sent_age_hours(order, now: datetime) -> float:
+    """Hours since this order was sent (created_at, not updated_at: a DAY order dies the day it was sent, whatever touched the row since)."""
+    ts = order.created_at or order.updated_at
+    if ts is None:
+        return 0.0
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return max(0.0, (now - ts).total_seconds() / 3600.0)
+
+
+def _invisible_order_due(order, now: datetime) -> bool:
+    """True for a PLACED / PARTIAL REAL order old enough that it cannot still be live (every order is validity DAY and Dhan's order
+    book lists today only). A resting broker-side stop is left alone, exactly as everywhere else."""
+    hours = int(getattr(config, "RECONCILE_INVISIBLE_ORDER_HOURS", 24) or 0)
+    if hours <= 0 or order.exit_reason == "broker_stop":
+        return False
+    return _sent_age_hours(order, now) >= hours
+
+
+async def _retire_invisible_order(db: Session, order: models.TradeOrder, now: datetime, tally: dict) -> bool:
+    """A PLACED / PARTIAL order that Dhan's order book no longer lists and that is older than RECONCILE_INVISIBLE_ORDER_HOURS (see
+    config). Before this, such an order stayed PLACED for ever (INCIDENT: PINELABS SELL #1390, 10388 minutes): reconcile waited for
+    Dhan to list it, Dhan lists only today's orders, and while it stayed PLACED _has_pending_real_sell kept the stop-loss / target
+    checks of that symbol switched OFF.
+
+    Closes it as EXPIRED and, for a SELL whose position is PENDING_EXIT, puts the position back under watch. Real money, so:
+      * a SELL is closed only when the broker still holds at least the book's shares for the symbol (nothing left the account). If
+        the holdings cannot be read, or the broker holds LESS than the book, the sale may have filled: nothing is changed and the
+        operator is told once - holdings_sync caps the book qty to the broker's, after which the next pass can close the order;
+      * a fill that was never booked is not lost: import_broker_holdings / holdings_sync_reconcile run before this on every cycle.
+    Returns True when the order was closed. Never raises (the caller's per-order guard still wraps it)."""
+    side = str(order.side or "").upper()
+    sym = str(order.symbol or "").upper().strip()
+    age_h = _sent_age_hours(order, now)
+    positions = []
+    if side == "SELL":
+        positions = await _off(lambda: db.query(models.TradePosition).filter(
+            models.TradePosition.mode == "REAL", models.TradePosition.symbol == order.symbol,
+            models.TradePosition.status.in_(("OPEN", "PARTIALLY_CLOSED", "PENDING_EXIT"))).all())
+        book_qty = sum(int(p.qty_open or 0) for p in positions)
+        try:
+            from execution.hourly_reconcile import broker_qty_map
+            holdings = await _off(dhan_client.get_holdings, db)
+            live = await _off(dhan_client.get_positions, db)
+            at_broker = int(broker_qty_map(holdings, live).get(sym, 0))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("reconcile: stale SELL %s order %s left open - broker holdings unreadable (%s)", sym, order.id, e)
+            return False
+        if positions and at_broker < book_qty:
+            logger.warning("reconcile: stale SELL %s order %s left open - broker holds %d, book %d: it may have filled", sym, order.id, at_broker, book_qty)
+            _key = f"stale_sell_unclear_alerted_order_{order.id}"
+            if not load_snapshot(db, _key):
+                save_snapshot(db, _key, {"alerted_at": str(now)})
+                await notify_async(
+                    f"⚠️ *Old SELL order cannot be settled by itself* — {sym} order #{order.id}\n"
+                    f"Sent about {int(age_h)} h ago and no longer in Dhan's order book. Dhan holds {at_broker} share(s), this book {book_qty}, "
+                    "so the sale may have filled. Check Dhan Orders / Holdings; the holdings sync will line the book up with Dhan."
+                )
+            return False
+
+    unfilled = max(0, int(order.qty or 0) - int(order.filled_qty_so_far or 0))
+    order.status = "EXPIRED"
+    order.updated_at = now
+    db.add(models.TradeOrderEvent(
+        order_id=order.id, event_type="EXPIRED",
+        detail=(f"Sent {int(age_h)} h ago (DAY order) and no longer in Dhan's order book - it cannot be live. Closed locally with {unfilled} share(s) unfilled"
+                + (", the broker still holds the shares" if side == "SELL" else "") + "."),
+    ))
+    restored = 0
+    if side == "SELL" and order.exit_reason != "broker_stop":
+        for pos in positions:
+            if pos.status == "PENDING_EXIT":
+                _restore_orphaned_position(db, pos, f"SELL order {order.dhan_order_id or order.id} is a day old and no longer at Dhan, the shares were never sold")
+                restored += 1
+    await _off(db.commit)
+    tally["stale_orders_closed"] = tally.get("stale_orders_closed", 0) + 1
+    tally["positions_unstuck"] = tally.get("positions_unstuck", 0) + restored
+    logger.warning("reconcile: stale %s %s order %s (%d h old, not in Dhan's order book) closed as EXPIRED; %d position(s) restored", side, sym, order.id, int(age_h), restored)
+    await notify_async(
+        f"🧹 *Old {side} order closed* — {sym} order #{order.id}\n"
+        f"Sent about {int(age_h)} h ago, no longer in Dhan's order book, so it cannot fill. Marked EXPIRED."
+        + ("\nThe position is back under its stop / target watch." if restored else "")
+    )
+    return True
+
+
 async def reconcile_real_orders(db: Session) -> dict:
     """One pass over every REAL order still PLACED or PARTIAL, and every
     REAL position PENDING_EXIT. Returns a tally for the cycle summary.
@@ -426,7 +512,7 @@ async def reconcile_real_orders(db: Session) -> dict:
     later cycle instead of silently stopping after the first partial."""
     tally = {"checked": 0, "entries_filled": 0, "partial_fills": 0, "exits_confirmed": 0,
              "dead_orders": 0, "errors": 0, "positions_unstuck": 0, "holdings_imported": 0,
-             "ghost_positions_closed": 0}
+             "ghost_positions_closed": 0, "stale_orders_closed": 0}
     # ADDED (this session — item 5 from the follow-up: "REAL_RECONCILE_MIN_
     # INTERVAL_SECONDS (20s) may need tuning, but I don't have your actual
     # Dhan API latency — worth checking logs for how long reconcile_real_
@@ -502,11 +588,21 @@ async def reconcile_real_orders(db: Session) -> dict:
         tally["checked"] += 1
         _oid_for_log = order.dhan_order_id
         try:
+            _now = datetime.now(timezone.utc)
             if not order.dhan_order_id:
+                if _invisible_order_due(order, _now):   # a day-old order that was never given a Dhan id cannot be live either
+                    await _retire_invisible_order(db, order, _now, tally)
                 continue
             broker_row = by_id.get(str(order.dhan_order_id))
             if broker_row is None:
-                continue  # not visible yet — check again next cycle, never assume
+                if not _invisible_order_due(order, _now):
+                    continue  # not visible yet — check again next cycle, never assume
+                # Dhan's order book lists today only: ask for this one order by id, and only when Dhan does not know it either
+                # close it (see _retire_invisible_order for the safety checks)
+                broker_row = await _off(dhan_client.get_order_by_id, db, order.dhan_order_id)
+                if broker_row is None:
+                    await _retire_invisible_order(db, order, _now, tally)
+                    continue
 
             # 2026-09-15 fix (session40 — see dhan_client.place_order's
             # docstring for the full DATAMATICS incident this complements).

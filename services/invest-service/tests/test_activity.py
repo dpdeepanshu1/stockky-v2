@@ -284,3 +284,55 @@ def test_trade_records_the_short_horizon(monkeypatch):
     assert h["horizon"] == "short" and h["stop"] == 94.0 and h["target"] == 110.0
     for k, v in (("holdings", {}), ("ledger", []), ("cash", 0), ("realized", 0), ("fees", 0), ("dividends", 0), ("undo", None)):
         main.save(k, v)  # the other test files start from the state they find
+
+
+def test_page_ranking_never_scans_inside_the_request(monkeypatch):
+    """The 504 bug: /plan and /ideas ran a minutes-long scan inside the request. Now they serve the saved ranking, however old."""
+    calls = []
+    monkeypatch.setattr(main, "start_build", lambda: calls.append("build"))
+    monkeypatch.setattr(main, "scan", lambda *a, **k: calls.append("scan") or [])
+    main.save("scan:mid", {})
+    assert main.ranked("mid") == [] and calls == ["build"]
+    old = [{"symbol": "TCS", "score": 80}]
+    main.save("scan:mid", {"ts": main.time.time() - 99999, "rows": old})
+    assert main.ranked("mid") == old and calls == ["build", "build"]  # old rows are served and a refresh starts in the background
+    assert "scan" not in calls
+    main.save("scan:mid", {})
+
+
+def test_bad_candles_skip_one_stock_instead_of_stopping_the_scan(monkeypatch):
+    good = [{"date": f"2025-{1 + i // 28:02d}-{1 + i % 28:02d}", "close": 100 + i * .1, "high": 101 + i * .1, "low": 99 + i * .1} for i in range(300)]
+    no_high = [{"date": c["date"], "close": c["close"]} for c in good]  # high / low missing
+    zero = [{**c, "close": 0.0} for c in good]  # a zero price is dropped
+    for rows in (no_high, zero):
+        monkeypatch.setattr(main, "http", lambda url, body=None, timeout=45, rows=rows: {"candles": rows} if "/history/" in url else {})
+        main.analyze("TCS", "mid", light=True)  # must not raise
+
+
+def test_plan_survives_nan_and_inf_budget(monkeypatch):
+    monkeypatch.setattr(main, "ranked", lambda h: [])
+    for b in (float("nan"), float("inf"), -5.0):
+        assert main.get_plan(b, "mid")["budget"] == 0
+
+
+def test_withdraw_more_than_cash_is_refused():
+    main.save("cash", 100.0); main.save("ledger", [])
+    with pytest.raises(main.HTTPException):
+        main.add_money({"type": "WITHDRAW", "amount": 500})
+    assert main.load("cash", 0) == 100.0
+    with pytest.raises(main.HTTPException):
+        main.add_cash({"amount": -500})
+    main.add_cash({"amount": -40})
+    assert main.load("cash", 0) == 60.0
+    main.save("cash", 0); main.save("ledger", []); main.save("undo", None)
+
+
+def test_admin_token_needs_expiry_and_a_text_subject(monkeypatch):
+    import jwt as _jwt
+    monkeypatch.setenv("SESSION_SECRET", "x" * 40)
+    mk = lambda **c: "Bearer " + _jwt.encode(c, "x" * 40, algorithm="HS256")
+    soon = main.time.time() + 600
+    assert main.admin(mk(sub="owner", exp=soon)) is None  # accepted: no exception
+    for bad in (mk(sub="owner"), mk(sub=5, exp=soon), mk(sub="owner", exp=soon, role="viewer"), "", "Bearer junk"):
+        with pytest.raises(main.HTTPException):
+            main.admin(bad)

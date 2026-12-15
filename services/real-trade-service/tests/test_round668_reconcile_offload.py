@@ -63,7 +63,7 @@ def test_call_sites_use_the_helper():
     for needle in ("await _off(_repair_orphaned_pending_exits", "await _off(holdings_sync_reconcile", "await _off(dhan_client.get_order_list",
                    "await _off(lambda: db.query(models.TradeOrder)"):
         assert needle in _SRC, needle
-    assert _SRC.count("await _off(db.commit)") == 2
+    assert _SRC.count("await _off(db.commit)") == 3   # the dead-order branch, the finalise branch and _retire_invisible_order (stuck old orders)
     # the original blocking forms are gone from the async function
     body = _SRC[_SRC.index("async def reconcile_real_orders"):]
     for bad in ("\n    _repair_orphaned_pending_exits(", "= holdings_sync_reconcile(db)", "= dhan_client.get_order_list(db)"):

@@ -44,6 +44,7 @@ export default function InvestTab() {
   const [plan, setPlan] = useState<any>(null);
   const [one, setOne] = useState<any>(null);
   const [top, setTop] = useState<any[]>([]);
+  const [topShown, setTopShown] = useState(false);
   const [all, setAll] = useState<any[] | null>(null);
   const [taxRep, setTaxRep] = useState<any>(null);
   const [fy, setFy] = useState("");
@@ -182,8 +183,8 @@ export default function InvestTab() {
           {one && <PickCard lang={lang} r={{ ...one, reasons: one.reasons }} />}
           {st?.watch?.length > 0 && <p>{t("watchlist")}: {st.watch.join(", ")}</p>}
         </Card>
-        <Card title={t("top_title")} right={<Btn small disabled={busy} onClick={() => run(async () => setTop(await call(`/ideas?horizon=${f.horizon}`)))}>{t("show_btn")}</Btn>}>
-          {top.length ? top.map((r) => <PickCard key={r.symbol} lang={lang} r={r} open={false} actions={fill(r)} />) : <p className="text-mist">{t("top_none")}</p>}
+        <Card title={t("top_title")} right={<Btn small disabled={busy} onClick={() => run(async () => { setTop(await call(`/ideas?horizon=${f.horizon}`)); setTopShown(true); })}>{t("show_btn")}</Btn>}>
+          {top.length ? top.map((r) => <PickCard key={r.symbol} lang={lang} r={r} open={false} actions={fill(r)} />) : <p className="text-mist">{t(topShown ? "top_building" : "top_none")}</p>}
         </Card>
       </>}
 

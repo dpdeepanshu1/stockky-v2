@@ -1300,6 +1300,24 @@ def get_order_list(db: Session) -> list:
     return []
 
 
+def get_order_by_id(db: Session, dhan_order_id) -> Optional[dict]:
+    """Read-only - no arm check. Dhan's row for ONE order id, or None when Dhan does not return it or it cannot be read. Never raises.
+    get_order_list() only covers today, so this is how reconcile learns what became of an order sent on an earlier day. The row is
+    returned only when its own orderId matches the one asked for."""
+    try:
+        data = _extract_data(_get_sdk_client(db).get_order_by_id(str(dhan_order_id)))
+    except Exception:  # noqa: BLE001 - unknown id, no credentials, network: all mean "cannot tell"
+        return None
+    if isinstance(data, list):
+        data = data[0] if data else None
+    if not isinstance(data, dict) or not data:
+        return None
+    got = data.get("orderId", data.get("order_id"))
+    if got not in (None, "") and str(got) != str(dhan_order_id):
+        return None
+    return data
+
+
 def is_clear_broker_rejection(text: str) -> bool:
     """A1b/A1c: True when an order error is plainly a broker-side rejection (RMS / EXCH codes, IP whitelist, circuit band,
     CDSL / eDIS). Those mean Dhan answered and refused, so the order is not live and no order-book lookup is needed.

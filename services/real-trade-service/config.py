@@ -221,6 +221,12 @@ HOURLY_RECONCILE_INTERVAL_MINUTES = max(0, env_int_safe("HOURLY_RECONCILE_INTERV
 # A REAL order still PLACED / PARTIAL after this many minutes is reported as a stale order.
 HOURLY_RECONCILE_STALE_ORDER_MINUTES = max(10, env_int_safe("HOURLY_RECONCILE_STALE_ORDER_MINUTES", 90))
 
+# E-stuck-order: Dhan's order book (GET /orders) lists TODAY's orders only, and every order this service sends is validity DAY. A REAL order that is
+# still PLACED / PARTIAL this many hours after it was sent, and that Dhan no longer lists, cannot be live: reconcile asks Dhan for the order by id
+# and, failing that, closes it locally (a SELL only when the broker still holds the shares), so it stops blocking the stop-loss / target checks of
+# its symbol. 0 = off (old behaviour: wait for ever).
+RECONCILE_INVISIBLE_ORDER_HOURS = max(0, env_int_safe("RECONCILE_INVISIBLE_ORDER_HOURS", 24))
+
 # ── 2026-09-08 — cycle-level entry quality filter (user-requested calibration
 # improvement, SyncContext STOCKKY decision #30) ────────────────────────────
 # Gates 1-5 in entry_engine/entry.py (actionable label / live price / regime /

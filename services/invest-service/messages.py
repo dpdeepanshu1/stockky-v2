@@ -38,6 +38,7 @@ M = {
     "watch_also": (". But it moves with {other} ({corr}), buying both puts the risk in one place", ". Par {other} ke saath chalta hai ({corr}), dono lene se risk ek jagah"),
     # buying plan
     "note_weak_market": ("The market is weak: only {pct:g}% of the money goes in over {days} days, keep cash for now", "Market kamzor hai: {days} din me {pct:g}% paisa hi lagta hai, abhi cash rakho"),
+    "note_building": ("The first ranking is still being built in the background. Check again in a few minutes", "Pehli ranking background me ban rahi hai. Kuch minute baad dobara dekho"),
     "note_nothing": ("No new buy right now: the holdings are full or no stock is in its buy range. Keep cash", "Abhi koi naya kharid nahi: hisse poore hain ya koi stock buy shart par nahi. Cash rakho"),
     "corr_partial": ("Correlation could not be fully checked (little data)", "correlation poora check nahi ho saka (data kam)"),
     "skip_corr": ("Skipped: it moves like {other} (correlation {corr}), above your limit of {limit:g}%", "Chhoda: {other} jaisa chalta hai (correlation {corr}), aapki limit {limit:g}% se upar"),

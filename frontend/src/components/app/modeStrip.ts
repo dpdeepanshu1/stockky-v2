@@ -42,6 +42,9 @@ export function stripView(tab: string, snap: Stored | null, nowMs: number = Date
   if (tab === "calibration") {
     return { tone: "control", modeText: "Control room", armedText: null, armedOn: false, pnlText: null, pnlTone: null, stale: false, hint: "Changes here alter the rules real-money trading follows." };
   }
+  if (tab === "invest") {
+    return { tone: "control", modeText: "Invest guide", armedText: null, armedOn: false, pnlText: null, pnlTone: null, stale: false, hint: "Advice only: no order is ever placed." };
+  }
   if (tab === "selfimprove") {
     return { tone: "control", modeText: "Self improve", armedText: null, armedOn: false, pnlText: null, pnlTone: null, stale: false, hint: "Ideas and checks only: the agent cannot change a trading switch." };
   }

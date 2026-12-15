@@ -316,6 +316,10 @@ frontend/src/components/fno/FnoStagesRow.tsx
 frontend/src/components/fno/FnoTab.tsx
 frontend/src/components/fno/useFno.ts
 frontend/src/components/hotView.ts
+frontend/src/components/invest/ActivityPanel.tsx
+frontend/src/components/invest/PickCard.tsx
+frontend/src/components/invest/investText.ts
+frontend/src/components/invest/investView.ts
 frontend/src/components/ipoView.ts
 frontend/src/components/kit/Button.tsx
 frontend/src/components/kit/Card.tsx
@@ -438,6 +442,7 @@ frontend/src/hooks/useScanRunner.ts
 frontend/src/hooks/useWatchlist.ts
 frontend/src/hotView.test.mjs
 frontend/src/importSyntax.test.mjs
+frontend/src/investView.test.mjs
 frontend/src/ipoView.test.mjs
 frontend/src/kit.test.mjs
 frontend/src/labels.test.mjs
@@ -1765,14 +1770,18 @@ services/fno-options-service/tests/test_round587_lifespan.py
 services/fno-options-service/tests/test_round632_backtest_start_claim.py
 services/fno-options-service/tests/test_round686_reward_risk.py
 services/fno-options-service/tests/test_strategies.py
+services/invest-service/.dockerignore
 services/invest-service/Dockerfile
+services/invest-service/activity.py
 services/invest-service/backtest.py
 services/invest-service/main.py
 services/invest-service/make_universe.py
+services/invest-service/messages.py
 services/invest-service/requirements.txt
 services/invest-service/session_keys.py
 services/invest-service/sweep_report.txt
 services/invest-service/tax.py
+services/invest-service/tests/test_activity.py
 services/invest-service/tests/test_backtest.py
 services/invest-service/tests/test_main.py
 services/invest-service/universe.json

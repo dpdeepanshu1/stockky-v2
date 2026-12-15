@@ -2,8 +2,10 @@
 import json, os, sqlite3, statistics, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Header, HTTPException
+import activity
 import session_keys
 import tax
+from messages import explain, say
 
 IST = timezone(timedelta(hours=5, minutes=30))
 MD = os.getenv("MARKET_DATA_URL", "http://market-data-service:8001")
@@ -20,7 +22,7 @@ CORE = list(UNIVERSE)  # hand-picked names: always analysed in full
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "universe.json")) as fh:
     for _s, _sec in json.load(fh)["stocks"].items():
         UNIVERSE.setdefault(_s, _sec)
-SCAN_DELAY = float(os.getenv("INVEST_SCAN_DELAY", "0.35"))
+SCAN_DELAY = float(((os.getenv("INVEST_SCAN_DELAY") or "").strip() or "0.35"))
 progress = {"running": False, "done": 0, "total": 0, "error": ""}
 build_lock = threading.Lock()
 
@@ -36,6 +38,8 @@ def load(k, d):
 def save(k, v):
     with lock:
         db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (k, json.dumps(v))); db.commit()
+
+pipe = activity.Pipeline(timings=load("timings", {}), remember=lambda t: save("timings", t))
 
 def http(url, body=None, timeout=45):
     try:
@@ -57,7 +61,7 @@ def num_text(x):
     return v if 0 < v < 100000 else None
 
 def cfg():
-    return {"max_stock_pct": 20, "max_sector_pct": 25, "weak_deploy_pct": 35, "sell_score": 45, "slab_pct": 30, "max_corr_pct": 70, "slots": ",".join(SLOTS), **load("settings", {})}
+    return {"max_stock_pct": 20, "max_sector_pct": 25, "weak_deploy_pct": 35, "sell_score": 45, "slab_pct": 30, "max_corr_pct": 70, "lang": "hi", "slots": ",".join(SLOTS), **load("settings", {})}
 
 CORR_DAYS, CORR_MIN_DAYS = 120, 60  # about 6 months of daily moves; fewer than 60 shared days says nothing
 returns_cache = {}
@@ -130,7 +134,8 @@ def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknow
     peak, dd = year[0], 0
     for v in year:
         peak = max(peak, v); dd = max(dd, 1 - v / peak)
-    trend = 25 * (p > s200) + 25 * (s50 > s200) + 25 * (p > cl[-63]) + 25 * (p > cl[-252 if len(cl) >= 252 else 0])
+    sig = {"above200": p > s200, "golden": s50 > s200, "up3m": p > cl[-63], "up1y": p > cl[-252 if len(cl) >= 252 else 0]}
+    trend = 25 * sig["above200"] + 25 * sig["golden"] + 25 * sig["up3m"] + 25 * sig["up1y"]
     parts = {"trend": trend, "risk": max(0, 100 - dd * 250)}
     def add(name, key, fn):
         v = num(f.get(key))
@@ -147,6 +152,7 @@ def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknow
         parts["news"] = n["news_score"]
     w = {"trend": 3, "news": 1} if horizon == "mid" else {"roe": 2, "roce": 2, "profit": 2, "sales": 2, "value": 2}
     score = sum(v * w.get(k, 1) for k, v in parts.items()) / sum(w.get(k, 1) for k in parts)
+    capped = bool(cap_unknown and not etf and not f.get("roe") and score > 60)
     if cap_unknown and not etf and not f.get("roe"):
         score = min(score, 60)  # fundamentals unknown: never a top pick
     anchor = min(p, s50)
@@ -155,14 +161,23 @@ def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknow
     risk = (lo + hi) / 2 - stop
     return {"symbol": sym, "sector": UNIVERSE.get(sym, "Other"), "price": round(p, 2), "score": round(score), "buy_low": round(lo, 2), "buy_high": round(hi, 2),
             "stop": round(stop, 2), "target1": round(hi + 2 * risk, 2), "target2": round(hi + 3.5 * risk, 2),
-            "weak": p < s200, "state": "WAIT" if p < s200 else "BUY" if p <= hi * 1.005 else "WAIT", "parts": {k: round(v) for k, v in parts.items()}}
+            "weak": p < s200, "state": "WAIT" if p < s200 else "BUY" if p <= hi * 1.005 else "WAIT", "parts": {k: round(v) for k, v in parts.items()},
+            "sig": sig, "sma50": round(s50, 2), "sma200": round(s200, 2), "dd": round(dd * 100), "capped": capped,
+            "facts": {k: v for k in ("roe", "roce", "debt_to_equity", "revenue_growth", "earnings_growth", "pe_ratio", "promoter_pledging") if (v := num(f.get(k))) is not None},
+            "news": {"score": n["news_score"], "count": n.get("headline_count")} if "news" in parts else {}}
 
-def build_shortlist(top=60):
-    """Stage 1: price history only for every stock; the best `top` uptrends go on to fundamentals + news."""
+def build_shortlist(top=60, owned=False):
+    """Stage 1: price history only for every stock; the best `top` uptrends go on to fundamentals + news.
+    `owned`: the caller already began the pipeline job (a scheduled or manual run)."""
     if not build_lock.acquire(blocking=False):
         return
+    total = len(UNIVERSE)
+    mine = not owned and pipe.begin("scan", [("prices", total)])
+    track = owned or mine
     try:
-        progress.update(running=True, done=0, total=len(UNIVERSE), error="")
+        progress.update(running=True, done=0, total=total, error="")
+        if track:
+            pipe.start("prices", total); pipe.log("log_prices_start", total=total)
         found, got = [], 0
         for s in list(UNIVERSE):
             a = analyze(s, light=True)
@@ -171,34 +186,91 @@ def build_shortlist(top=60):
                 if not a["weak"]:
                     found.append((a["parts"]["trend"] + a["parts"]["risk"], s))
             progress["done"] += 1
+            if track:
+                pipe.step("prices", s)
             time.sleep(SCAN_DELAY)
-        if got < len(UNIVERSE) // 2:
-            progress["error"] = f"sirf {got}/{len(UNIVERSE)} stock ka data mila: purani list rakhi hai"
+        if got < total // 2:
+            progress["error"] = f"sirf {got}/{total} stock ka data mila: purani list rakhi hai"
+            if track:
+                pipe.log("log_prices_fail", "err", got=got, total=total); pipe.fail("prices", progress["error"])
             return
         save("shortlist", {"ts": time.time(), "count": got, "symbols": [s for _, s in sorted(found, reverse=True)[:top]]})
         save("scan:mid", {}); save("scan:long", {})
+        if track:
+            pipe.finish("prices"); pipe.log("log_prices_done", "ok", got=got, total=total, up=len(found))
     finally:
         progress["running"] = False
         build_lock.release()
+        if mine:
+            pipe.end(not progress["error"], progress["error"])
+
+def full_scan():
+    """The Scan button: prices for every stock, then the deep analysis of the shortlist, one job on the page."""
+    held = load("holdings", {})
+    horizons = sorted({"mid"} | {x["horizon"] for x in held.values()})
+    guess = len(set(CORE) | set(held) | set(load("watch", []))) + 60
+    if not pipe.begin("scan", [("prices", len(UNIVERSE)), ("deep", guess * len(horizons))]):
+        return
+    try:
+        build_shortlist(owned=True)
+        if progress["error"]:
+            pipe.end(False, progress["error"]); return
+        names = shortlist(build=False)
+        deep_pass(horizons, names)
+        pipe.end(True)
+    except Exception as e:
+        pipe.log("log_error", "err", error=str(e)[:150]); pipe.end(False, str(e))
+
+def deep_pass(horizons, names):
+    """Fundamentals + news for the shortlist, once per horizon, with progress on the page."""
+    total = len(names) * len(horizons)
+    pipe.start("deep", total); pipe.log("log_deep_start", total=total, names=len(names))
+    began, rows = time.time(), 0
+    for h in horizons:
+        rows += len(scan(h, names, lambda s: pipe.step("deep", s)))
+    pipe.finish("deep"); pipe.log("log_deep_done", "ok", rows=rows, took=activity.clock_text(time.time() - began))
 
 def start_build():
-    threading.Thread(target=build_shortlist, daemon=True).start()
+    threading.Thread(target=full_scan, daemon=True).start()
 
-def shortlist():
+def shortlist(build=True):
     c = load("shortlist", None)
-    if (not c or time.time() - c["ts"] > 86400) and not progress["running"]:
+    if build and (not c or time.time() - c["ts"] > 86400) and not progress["running"]:
         start_build()  # the page never waits for 500 downloads
     return list(dict.fromkeys(CORE + list(load("holdings", {})) + load("watch", []) + (c["symbols"] if c else [])))
 
-def scan(horizon):
-    rows = [a for a in (analyze(s, horizon) for s in shortlist()) if a]
+def scan(horizon, names=None, on_step=None):
+    rows = []
+    for s in (shortlist() if names is None else names):
+        a = analyze(s, horizon)
+        if a:
+            rows.append(a)
+        if on_step:
+            on_step(s)
     if rows:
         save("scan:" + horizon, {"ts": time.time(), "rows": sorted(rows, key=lambda r: -r["score"])})
     return rows
 
+def tracked_scan(horizon):
+    """A scan the page asked for (plan, ideas): shown on the page as a job of its own when nothing else is running."""
+    names = shortlist()
+    mine = pipe.begin("deep", [("deep", len(names))])
+    if not mine:
+        return scan(horizon, names)
+    began = time.time()
+    try:
+        pipe.start("deep", len(names)); pipe.log("log_deep_start", total=len(names), names=len(names))
+        rows = scan(horizon, names, lambda s: pipe.step("deep", s))
+        pipe.finish("deep"); pipe.log("log_deep_done", "ok", rows=len(rows), took=activity.clock_text(time.time() - began))
+        pipe.end(True)
+        return rows
+    except Exception as e:
+        pipe.log("log_error", "err", error=str(e)[:150]); pipe.end(False, str(e))
+        raise
+
 def ranked(horizon):
     c = load("scan:" + horizon, {})
-    return c["rows"] if c and time.time() - c["ts"] < 43200 else scan(horizon)
+    return c["rows"] if c and time.time() - c["ts"] < 43200 else tracked_scan(horizon)
 
 def fee(side, value):
     return round(value * 0.0012 + (14.75 if side == "SELL" else 0), 2)  # estimate: STT, exchange, stamp, DP
@@ -236,8 +308,18 @@ def plan(budget, horizon):
         nonlocal left, room_left
         qty = int(max(0, min(amount, left, room_left)) // r["price"])
         if qty and not (held and qty * r["price"] < MIN_ORDER):
-            out.append({**r, "qty": qty, "amount": round(qty * r["price"], 2)})
-            left -= qty * r["price"]; room_left -= qty * r["price"]
+            paid = qty * r["price"]
+            why = explain(r, limits={"etf_pct": ETF_PCT * 100})
+            if r["sector"] != "ETF":
+                if r["sector"] != "Other":
+                    why.append({"tone": "info", **say("r_sector", sector=r["sector"], now=round((value.get(r["sector"], 0) + paid) / total * 100, 1), limit=c["max_sector_pct"])})
+                why.append({"tone": "info", **say("r_size", qty=qty, amount=round(paid), cap=c["max_stock_pct"])})
+                if r.get("max_corr") is not None:
+                    why.append({"tone": "good", **say("r_apart", corr=r["max_corr"], limit=c["max_corr_pct"] / 100)})
+            if weak:
+                why.append({"tone": "warn", **say("r_weak_market")})
+            out.append({**r, "qty": qty, "amount": round(paid, 2), "reasons": why})
+            left -= paid; room_left -= paid
     for r in core:  # top each ETF up to its share, never beyond
         add(r, total * ETF_PCT - cost.get(r["symbol"], 0))
     picks, skipped = [], []
@@ -251,17 +333,17 @@ def plan(budget, horizon):
         if r["sector"] != "ETF" and r["score"] >= 65 and r["state"] == "BUY" and r["symbol"] not in held and r["price"] <= dearest and room and (r["sector"] == "Other" or sectors.get(r["sector"], 0) < 1):
             match, complete = closest(r["symbol"], list(held) + [p["symbol"] for p in picks])
             if match and match["corr"] > c["max_corr_pct"] / 100:
-                skipped.append({"symbol": r["symbol"], **match})
+                skipped.append({"symbol": r["symbol"], **match, "reason": say("skip_corr", other=match["with"], corr=match["corr"], limit=c["max_corr_pct"])})
                 continue
-            picks.append(r if complete else {**r, "note": "correlation poora check nahi ho saka (data kam)"}); sectors[r["sector"]] = 1
+            part = say("corr_partial")
+            picks.append({**r, "max_corr": match["corr"] if match else None, **({} if complete else {"note": part["hi"], "note_en": part["en"]})}); sectors[r["sector"]] = 1
     share = min(total * cap, room_left / len(picks)) if picks else 0
     for r in picks:
         add(r, share if r["sector"] == "Other" else min(share, c["max_sector_pct"] / 100 * total - value.get(r["sector"], 0)))
-    note = ""
+    note = {"en": "", "hi": ""}
     if not out and budget >= MIN_ORDER:
-        note = (f"Market kamzor hai: {WEAK_DAYS} din me {c['weak_deploy_pct']:g}% paisa hi lagta hai, abhi cash rakho" if weak and room_left < MIN_ORDER
-                else "Abhi koi naya kharid nahi: hisse poore hain ya koi stock buy shart par nahi. Cash rakho")
-    return {"budget": budget, "horizon": horizon, "positions": out, "cash_left": round(left, 2), "weak_market": weak, "skipped": skipped[:10], "note": note}
+        note = say("note_weak_market", days=WEAK_DAYS, pct=c["weak_deploy_pct"]) if weak and room_left < MIN_ORDER else say("note_nothing")
+    return {"budget": budget, "horizon": horizon, "positions": out, "cash_left": round(left, 2), "weak_market": weak, "skipped": skipped[:10], "note": note["hi"], "note_en": note["en"]}
 
 def update_levels(h, price):
     """Move the stop up as the price rises. It never moves down."""
@@ -294,15 +376,40 @@ def start_levels(a, price, horizon):
     return {"horizon": horizon, "stop": a["stop"] if a and a["stop"] < price else round(price * 0.88, 2), "score": a["score"] if a else None,
             "target": a["target1"] if a and a["target1"] > price else round(price * 1.2, 2)}
 
-def review():
-    held, advice = load("holdings", {}), []
-    scans = {h: {r["symbol"]: r for r in scan(h)} for h in {"mid"} | {x["horizon"] for x in held.values()}}
+def review(owned=False):
+    """Today's advice. `owned`: a scheduled run already began the job and its stages."""
+    held = load("holdings", {})
+    horizons = sorted({"mid"} | {x["horizon"] for x in held.values()})
+    names = shortlist()
+    mine = not owned and pipe.begin("review", [("deep", max(1, len(names) * len(horizons))), ("advice", 1)])
+    track = owned or mine
+    try:
+        out = _review(held, horizons, names, track)
+    except Exception as e:
+        if mine:
+            pipe.log("log_error", "err", error=str(e)[:150]); pipe.end(False, str(e))
+        raise
+    if mine:
+        pipe.end(True)
+    return out
+
+def _review(held, horizons, names, track):
+    advice = []
+    if track:
+        deep_total = len(names) * len(horizons)
+        pipe.start("deep", deep_total); pipe.log("log_deep_start", total=deep_total, names=len(names))
+    began = time.time()
+    scans = {h: {r["symbol"]: r for r in scan(h, names, (lambda s: pipe.step("deep", s)) if track else None)} for h in horizons}
+    if track:
+        pipe.finish("deep"); pipe.log("log_deep_done", "ok", rows=sum(len(v) for v in scans.values()), took=activity.clock_text(time.time() - began))
+        pipe.start("advice", 1); pipe.log("log_advice_start")
     live = {x["symbol"].split(".")[0]: x.get("price") for x in (http(f"{MD}/quotes/bulk", {"symbols": list(held)}) or {}).get("quotes", [])} if held else {}
     for s, h in held.items():
         a = scans[h["horizon"]].get(s) or analyze(s, h["horizon"])
         price = num(live.get(s)) or (a or {}).get("price")
         if not price:
-            advice.append({"symbol": s, "action": "NO PRICE", "why": "Price nahi mila"}); continue
+            why = say("no_price")
+            advice.append({"symbol": s, "action": "NO PRICE", "why": why["hi"], "why_en": why["en"]}); continue
         score = a["score"] if a else None
         update_levels(h, price)
         signal = exit_signal(s, h, price, score, f"{datetime.now(IST):%G-%V}")
@@ -311,31 +418,35 @@ def review():
             if s in cur:
                 cur[s].update(stop=max(cur[s]["stop"], h["stop"]), high=h["high"], risk=h["risk"], weak_weeks=h["weak_weeks"]); save("holdings", cur)
         if signal == "STOP":
-            act, why = "SELL", f"Stop {h['stop']} toot gaya"
+            act, why = "SELL", say("stop_hit", stop=h["stop"])
             if price < h["avg"] * 0.7:
-                why += ". Bahut bada fark hai: split / bonus hua ho to pehle use record karo"
+                gap = say("stop_gap")
+                why = {k: why[k] + gap[k] for k in why}
         elif signal == "TARGET":
-            act, why = "BOOK HALF", f"Target {h['target']} mil gaya"
+            act, why = "BOOK HALF", say("target_hit", target=h["target"])
         elif signal == "WEAK":
-            act, why = "WEAK", f"Score {score} kamzor. Agle hafte bhi aisa raha to bechna"
+            act, why = "WEAK", say("weak_once", score=score)
         elif signal == "WEAK_CONFIRMED":
             others = [x for x in held if x != s]
             best = next((r for r in scans[h["horizon"]].values() if r["state"] == "BUY" and r["symbol"] not in held and r["sector"] != "ETF"
                          and r["score"] >= score + 20 and not too_close(r["symbol"], others)), None)
-            act, why = ("SWITCH", f"Kamzor score {score}; {best['symbol']} ({best['score']}) behtar") if best else ("SELL", f"Score girkar {score}")
+            act, why = ("SWITCH", say("switch", score=score, best=best["symbol"], best_score=best["score"])) if best else ("SELL", say("weak_sell", score=score))
         elif score is not None and h.get("score") and h["score"] - score >= 20:
-            act, why = "CHECK", f"Kharid ke time score {h['score']} tha, ab {score}: khabar / results dekho"
+            act, why = "CHECK", say("check", old=h["score"], score=score)
         elif a and a["buy_low"] <= price <= a["buy_high"] and score >= 70:
-            act, why = "HOLD / ADD", "Buy range me hai aur score strong"
+            act, why = "HOLD / ADD", say("hold_add")
         else:
-            act, why = "HOLD", f"Score {score}, stop aur target ke beech"
-        advice.append({"symbol": s, "action": act, "why": why, "price": price, "pnl": round((price - h["avg"]) * h["qty"], 2)})
+            act, why = "HOLD", say("hold", score=score)
+        advice.append({"symbol": s, "action": act, "why": why["hi"], "why_en": why["en"], "price": price, "pnl": round((price - h["avg"]) * h["qty"], 2)})
     for s in load("watch", []):
         w = scans["mid"].get(s) or analyze(s)
         if w and w["state"] == "BUY" and s not in held:
             m = too_close(s, held)
-            also = f". Par {m['with']} ke saath chalta hai ({m['corr']}), dono lene se risk ek jagah" if m else ""
-            advice.append({"symbol": s, "action": "WATCHLIST BUY", "why": f"Buy range {w['buy_low']}-{w['buy_high']} me aaya, score {w['score']}{also}", "price": w["price"]})
+            why = say("watch_buy", low=w["buy_low"], high=w["buy_high"], score=w["score"])
+            if m:
+                also = say("watch_also", other=m["with"], corr=m["corr"])
+                why = {k: why[k] + also[k] for k in why}
+            advice.append({"symbol": s, "action": "WATCHLIST BUY", "why": why["hi"], "why_en": why["en"], "price": w["price"], "reasons": explain(w)})
     cash = load("cash", 0)
     buying = plan(cash, "mid") if cash >= 1500 else {}
     deploy = buying.get("positions", [])
@@ -346,21 +457,32 @@ def review():
             v = correlation(x, y)
             if v is not None and v > cfg()["max_corr_pct"] / 100:
                 pairs.append({"a": x, "b": y, "corr": round(v, 2)})
-    out = {"time": datetime.now(IST).strftime("%d %b %H:%M"), "advice": advice, "deploy": deploy, "deploy_note": buying.get("note", ""), "pairs": pairs}
-    save("advice", out)
     ideas = []
     for r in scans["mid"].values():
         if r["state"] == "BUY" and r["score"] >= 65 and r["symbol"] not in held and not too_close(r["symbol"], list(held) + [i["symbol"] for i in ideas]):
-            ideas.append(r)
+            ideas.append({**r, "reasons": explain(r)})
         if len(ideas) == 3:
             break
-    text = "\n".join([f"Invest Guide {out['time']}"] + [f"{x['action']} {x['symbol']} @ {x.get('price', '-')}: {x['why']}" for x in advice]
-                     + [f"IDEA {r['symbol']} buy {r['buy_low']}-{r['buy_high']}, target {r['target1']}, stop {r['stop']}" for r in ideas]
-                     + [f"EK JAISE: {p['a']} + {p['b']} ({p['corr']}): dono ek saath gir sakte hain" for p in pairs]
+    out = {"time": datetime.now(IST).strftime("%d %b %H:%M"), "ts": time.time(), "advice": advice, "deploy": deploy, "deploy_note": buying.get("note", ""),
+           "deploy_note_en": buying.get("note_en", ""), "pairs": pairs, "ideas": ideas}
+    save("advice", out)
+    lang = "en" if cfg().get("lang") == "en" else "hi"
+    why_of = lambda r: (" Why: " if lang == "en" else " Kyun: ") + "; ".join(x[lang] for x in r["reasons"] if x["tone"] == "good")[:260]
+    similar = "both may fall together" if lang == "en" else "dono ek saath gir sakte hain"
+    text = "\n".join([f"Invest Guide {out['time']}"] + [f"{x['action']} {x['symbol']} @ {x.get('price', '-')}: {x['why_en'] if lang == 'en' else x['why']}" for x in advice]
+                     + [f"IDEA {r['symbol']} buy {r['buy_low']}-{r['buy_high']}, target {r['target1']}, stop {r['stop']}.{why_of(r)}" for r in ideas]
+                     + [f"{'SIMILAR' if lang == 'en' else 'EK JAISE'}: {p['a']} + {p['b']} ({p['corr']}): {similar}" for p in pairs]
                      + [f"CASH: {r['symbol']} x{r['qty']} = Rs {r['amount']}" for r in deploy]
-                     + ([f"CASH: {out['deploy_note']}"] if out["deploy_note"] else []))
+                     + ([f"CASH: {out['deploy_note_en'] if lang == 'en' else out['deploy_note']}"] if out["deploy_note"] else []))
     r = http(f"{NT}/notification/notify", {"title": "Stockky Invest", "message": text, "channel": "telegram", "urgency": "normal"})
-    save("telegram", {"time": out["time"], "ok": bool(r and r.get("delivered")), "note": str((r or {}).get("note") or "notification service se jawab nahi")[:200]})
+    delivered = bool(r and r.get("delivered"))
+    save("telegram", {"time": out["time"], "ok": delivered, "note": str((r or {}).get("note") or "notification service se jawab nahi")[:200]})
+    if track:
+        pipe.finish("advice"); pipe.log("log_advice_done", "ok", n=len(advice), m=len(deploy) + len(ideas))
+        if delivered:
+            pipe.log("log_telegram_ok", "ok")
+        else:
+            pipe.log("log_telegram_fail", "warn", note=str((r or {}).get("note") or "no answer from the notification service")[:120])
     return out
 
 def due(now, done):
@@ -374,24 +496,54 @@ def due(now, done):
             key = f"{now:%F} {s}"
             return key if key != done else None
 
+def next_slot(now, slots):
+    """The next weekday slot after `now`: {"at": "HH:MM", "day": "YYYY-MM-DD", "in_s": seconds}."""
+    times = sorted(tuple(map(int, x.split(":"))) for x in slots.split(","))
+    for add_days in range(8):
+        day = now + timedelta(days=add_days)
+        if day.weekday() >= 5:
+            continue
+        for h, m in times:
+            at = day.replace(hour=h, minute=m, second=0, microsecond=0)
+            if at > now:
+                return {"at": f"{h:02d}:{m:02d}", "day": f"{at:%F}", "in_s": int((at - now).total_seconds())}
+    return None
+
+def run_auto(slot):
+    """A scheduled run as one job: price scan when the list is stale, deep analysis, advice."""
+    c = load("shortlist", {})
+    stale = time.time() - c.get("ts", 0) > 6 * 3600
+    held = load("holdings", {})
+    horizons = sorted({"mid"} | {x["horizon"] for x in held.values()})
+    names = list(dict.fromkeys(CORE + list(held) + load("watch", []) + c.get("symbols", [])))
+    stages = ([("prices", len(UNIVERSE))] if stale else []) + [("deep", max(1, len(names) * len(horizons))), ("advice", 1)]
+    if not pipe.begin("auto", stages):
+        return
+    pipe.log("log_auto_start", slot=slot)
+    try:
+        if stale:
+            build_shortlist(owned=True)
+        m = http(f"{MD}/market/session") or {}
+        if m.get("closed") or m.get("calendar_holiday"):
+            pipe.log("log_market_closed", "warn")
+        else:
+            review(owned=True)
+        pipe.end(True)
+    except Exception as e:
+        print("review failed:", e)
+        pipe.log("log_error", "err", error=str(e)[:150]); pipe.end(False, str(e))
+
 def scheduler():
     while True:
         key = due(datetime.now(IST), load("last_run", ""))
         if key:
             save("last_run", key)
-            try:
-                if time.time() - load("shortlist", {}).get("ts", 0) > 6 * 3600:
-                    build_shortlist()
-                m = http(f"{MD}/market/session") or {}
-                if not (m.get("closed") or m.get("calendar_holiday")):
-                    review()
-            except Exception as e:
-                print("review failed:", e)
+            run_auto(key.split()[-1])
         time.sleep(20)
 
 def admin(authorization: str = Header(default="")):
     try:
-        c = session_keys.decode(authorization.split(" ", 1)[1], ("real-trade", "position-stocks"), legacy=os.getenv("SESSION_SECRET", ""))
+        c = session_keys.decode(authorization.split(" ", 1)[1], ("real-trade", "position-stocks"), legacy=(os.getenv("SESSION_SECRET", "") or "").strip())
     except Exception:
         raise HTTPException(401, "admin login required")
     if c.get("admin", True) is not True or c.get("role", "admin") != "admin" or not (c.get("sub") or c.get("admin")):
@@ -411,10 +563,30 @@ def state(): return {"holdings": load("holdings", {}), "advice": load("advice", 
 
 @app.post("/scan", dependencies=A)
 def start_scan():
-    if progress["running"]:
+    if progress["running"] or pipe.running():
         raise HTTPException(409, "Scan pehle se chal raha hai")
     start_build()
     return {"started": True}
+
+@app.post("/review", dependencies=A)
+def run_review():
+    if pipe.running():
+        raise HTTPException(409, "Ek kaam pehle se chal raha hai")
+    threading.Thread(target=lambda: _safe(review), daemon=True).start()
+    return {"started": True}
+
+def _safe(job):
+    try:
+        job()
+    except Exception as e:
+        print("background job failed:", e)
+
+@app.get("/activity", dependencies=A)
+def get_activity():
+    """Live pipeline for the page: stages, progress, time left, log, next scheduled run and how fresh the data is."""
+    sl, mid, adv = load("shortlist", {}), load("scan:mid", {}), load("advice", None) or {}
+    return {**pipe.snapshot(), "next_run": next_slot(datetime.now(IST), cfg()["slots"]), "telegram": load("telegram", None),
+            "fresh": {"prices_at": sl.get("ts"), "stocks_ok": sl.get("count"), "stocks_total": len(UNIVERSE), "ranking_at": mid.get("ts"), "advice_at": adv.get("ts")}}
 
 @app.get("/ledger", dependencies=A)
 def full_ledger(): return load("ledger", [])
@@ -612,6 +784,8 @@ def set_settings(changes: dict):
             if not all(len(x) == 5 and x[2] == ":" and x[:2].isdigit() and x[3:].isdigit() and int(x[:2]) < 24 and int(x[3:]) < 60 for x in parts):
                 raise HTTPException(400, "slots HH:MM me, comma se alag")
             new[k] = ",".join(parts)
+        elif k == "lang" and v in ("en", "hi"):
+            new[k] = v
         elif k in ("max_stock_pct", "max_sector_pct", "weak_deploy_pct", "sell_score", "slab_pct", "max_corr_pct") and num(v) is not None and 0 <= v <= 100:
             new[k] = v
         else:
@@ -629,9 +803,6 @@ def get_one(symbol: str, horizon: str = "mid"):
     if not a: raise HTTPException(404, "Data nahi mila (200 din ki history chahiye)")
     match, complete = closest(a["symbol"], load("holdings", {}))
     return {**a, "similar": match, "note": None if complete else "correlation poora check nahi ho saka (data kam)"}
-
-@app.post("/review", dependencies=A)
-def run_review(): return review()
 
 @app.post("/trade", dependencies=A)
 def trade(t: dict):
@@ -724,4 +895,4 @@ def watch(symbol: str):
 
 @app.get("/ideas", dependencies=A)
 def ideas(horizon: str = "mid"):
-    return ranked("long" if horizon == "long" else "mid")[:15]
+    return [{**r, "reasons": explain(r)} for r in ranked("long" if horizon == "long" else "mid")[:15]]

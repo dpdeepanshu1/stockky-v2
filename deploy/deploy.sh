@@ -54,6 +54,8 @@ echo "    GET  https://${DOMAIN}/realtrade/health"
 curl -s -o /dev/null -w "    -> HTTP %{http_code}\n" "https://${DOMAIN}/realtrade/health" || true
 echo "    GET  https://${DOMAIN}/fno-api/health"
 curl -s -o /dev/null -w "    -> HTTP %{http_code}\n" "https://${DOMAIN}/fno-api/health" || true
+echo "    GET  https://${DOMAIN}/invest-api/health"
+curl -s -o /dev/null -w "    -> HTTP %{http_code}\n" "https://${DOMAIN}/invest-api/health" || true
 echo
 echo "Expect 200 (or 401 if that route now requires admin login) on ALL THREE (/fno-api/health must be 200) —"
 echo "NOT an HTML page, and NOT '405 Not Allowed'. If you see either of"

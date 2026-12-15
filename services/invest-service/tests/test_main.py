@@ -295,7 +295,7 @@ def test_review_pairs_and_switch(monkeypatch):
     reset()
     monkeypatch.setattr(main, "http", market())
     weak = {"symbol": "INFY", "sector": "IT", "price": 100, "score": 10, "state": "WAIT", "weak": True, "buy_low": 1, "buy_high": 2}
-    monkeypatch.setattr(main, "scan", lambda h: rows("HDFCBANK", "RELIANCE") + [weak])
+    monkeypatch.setattr(main, "scan", lambda h, *a, **k: rows("HDFCBANK", "RELIANCE") + [weak])
     h = held("TCS", "INFY"); h["INFY"]["weak_weeks"] = ["2000-01"]
     main.save("holdings", h)
     out = main.review()

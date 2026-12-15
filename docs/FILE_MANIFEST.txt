@@ -3221,6 +3221,7 @@ services/real-trade-service/tests/test_shared_exposure.py
 services/real-trade-service/tests/test_shared_order_budget.py
 services/real-trade-service/tests/test_shared_symbol_lock.py
 services/real-trade-service/tests/test_stale_today_candle_fix.py
+services/real-trade-service/tests/test_stuck_old_order_reconcile.py
 services/real-trade-service/tests/test_swing_e138_wiring.py
 services/real-trade-service/tests/test_swing_lane.py
 services/real-trade-service/tests/test_swing_momentum.py

@@ -1,0 +1,33 @@
+Invest Guide v11: parameter sweep (real NSE data, eod2_data, 2016 to 4 Dec 2026, Rs 1,00,000 start)
+
+Each variant changes ONE rule and is run at several buying frequencies (every N trading days). "early" is 2016-2020, "late" 2021 onwards.
+Round 1 (every 4, 5, 6 days), mean CAGR, change against the current rules:
+
+variant       all    early   late   worst fall  early diff  late diff
+base          13.7%  13.8%   13.7%  16.9%        -           -
+corr50        13.0%  12.3%   13.6%  17.5%      -1.5%       -0.1%
+corr85        12.9%  12.4%   13.3%  16.6%      -1.4%       -0.5%
+corr_off      12.8%  12.4%   13.2%  16.6%      -1.4%       -0.5%
+stop1.5       13.3%  13.4%   13.2%  15.5%      -0.4%       -0.5%
+stop3.5       14.9%  15.2%   14.6%  18.6%      +1.4%       +0.9%
+target1.5     14.3%  15.3%   13.5%  16.2%      +1.5%       -0.2%
+target3       14.3%  14.9%   13.9%  16.9%      +1.1%       +0.1%
+range_tight   13.2%  14.1%   12.4%  15.9%      +0.3%       -1.3%
+range_wide    15.1%  14.8%   15.4%  16.8%      +1.0%       +1.7%
+sell35        13.8%  14.0%   13.7%  16.7%      +0.2%       0.0%
+sell55        13.6%  13.6%   13.7%  16.2%      -0.2%       0.0%
+
+Round 2: the two best looking changes, re-run on four buying frequencies that played no part in picking them (every 2, 3, 7, 10 days):
+
+variant       all    early   late   worst fall  beat base in
+base          14.6%  13.5%   15.7%  16.6%        -
+range_wide    14.0%  13.7%   14.4%  17.9%      1 of 4
+stop3.5       15.0%  15.0%   15.1%  18.5%      3 of 4
+stop3.5+wide  15.2%  14.4%   15.9%  18.8%      3 of 4
+range_2.5     14.8%  14.3%   15.2%  17.8%      2 of 4
+
+Reading:
+* A wider buy range did NOT repeat: +1.0% to +1.7% in round 1, -0.6% in round 2. That was noise.
+* A looser stop (3.5 ATR) gained about +0.4% to +1.2% in both rounds, but the worst fall got 1.9 to 1.7 points deeper. The app's job is to limit falls, so it is not adopted.
+* The correlation limit at 70% was the best of 50 / 70 / 85 / off. Target multiple and sell score: no stable effect.
+* Result: no rule was changed. Differences below about 1% a year are inside the noise of this test (same buying frequency alone moves it 13.4% to 15.0%).

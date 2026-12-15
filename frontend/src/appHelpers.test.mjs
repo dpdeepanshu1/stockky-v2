@@ -110,7 +110,7 @@ for (const m of tc.matchAll(/lazy\(\(\) => import\("([^"]+)"\)\)|import\("([^"]+
   const target = join(here, "components/app", m[1] || m[2]);
   assert.ok(["", ".ts", ".tsx"].some((e) => existsSync(target + e)), `lazy import ${m[1] || m[2]} resolves`);
 }
-assert.equal([...tc.matchAll(/= lazy\(/g)].length, 13, "13 lazy pages (the 12 before + Self Improve System, E567) (Trades via loadTrades)");
+assert.equal([...tc.matchAll(/= lazy\(/g)].length, 14, "13 lazy pages (the 12 before + Self Improve System, E567) (Trades via loadTrades)");
 for (const gone of ["lazy(", 'PageHeader title=', "<AdminGate", "<SettingsPage", "<RealAutoTrade", "<CalibrationControlTab"]) {
   assert.ok(!app.includes(gone), `App.tsx no longer holds ${gone}`);
 }

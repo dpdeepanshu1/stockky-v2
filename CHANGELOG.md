@@ -1,3 +1,21 @@
+## 15 Dec 2026 - Invest Guide v11: rule parameters tested on real NSE data (buy range, stop, target, sell score, 70% correlation limit; report in services/invest-service/sweep_report.txt); no rule changed because no variant beat the current one in a stable way (wider range failed on new buying frequencies, looser stop added return but deeper falls). invest-service now has requirements.txt (Dockerfile installs from it) and its 35 tests run in GitHub `service-tests.yml`; guard test scripts/test_invest_service_ci.py
+
+## 15 Dec 2026 - Invest Guide v10: following the cash advice no longer stacks up. ETF, stock and sector limits now apply to the whole portfolio (holdings at cost + cash); weak market: new buys use at most weak_deploy_pct of the money per 4 days; after the first round, no orders are planned under about Rs 1,000; the screen and Telegram say why nothing is suggested. Backtest run on real NSE data (eod2_data 747177e, 2016-01-01 to 2026-12-04): 12.8% a year vs NIFTYBEES 12.6%, worst fall 17.1% vs 36.3%; other buy frequencies gave 13.4-15.0%, so the edge is not firm. No fundamentals or news in the replay, few delisted companies.
+
+## 15 Dec 2026 - Invest Guide v9: backtest (services/invest-service/backtest.py) replays the plan, stop, exit and 2-week rules on past daily data with a point-in-time top 500; scoring and exit rules moved into shared functions (app behaviour unchanged); trailing stop and 2-week rule tests. Not yet run on real NSE data. No fundamentals or news in the replay.
+
+## 15 Dec 2026 - Invest Guide v8: correlation check (plan, SWITCH, watchlist, Telegram ideas, holding pairs), sector-full stocks no longer take a pick slot
+
+## 15 Dec 2026 - Invest Guide v7: tax estimate (tax.py, FY 2025-26 onwards), trade date entry and date change, fix: two entries could share one id (split / bonus on the same ex-date) so Delete could remove the wrong one
+
+## 15 Dec 2026 - Invest Guide v6: delete any ledger entry, split / bonus entry, undo covers both, compose default slots include 16:10
+
+## 15 Dec 2026 - Invest Guide v5: top 500 liquid stocks scanned in two stages (universe.json, make_universe.py), background scan with progress
+
+## 15 Dec 2026 - Invest Guide v4: trailing stop, weak score confirmed over 2 weeks, withdraw / dividend entries, undo after a deposit fixed, settings card, CSV download
+
+## 15 Dec 2026 - Invest Guide: sector cap counts holdings, weak-market deploys 35%, score-drop CHECK, estimated charges, negative cash shown, Telegram delivery status, trade history, fill form from a suggestion
+
 ## 15 Dec 2026 - Round 734 (E754): the default cap pricing covers five checks, adding loss_streak_pause and capital_share_cap (script only)
 
  * **Found in the 11 and 14 Dec reviews (pasted):** `loss_streak_pause` bound on both days (156 / 159 rejections, 47 / 50 names, from 11:58 / 12:19) and `capital_share_cap` on 10 and 14 Dec (27 / 78, 31 names, 09:55-11:10), but only the three Round 733 checks were priced by default (loss_streak_pause needed `CAP_CHECKS` typed by hand on 11 Dec).

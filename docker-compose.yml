@@ -805,6 +805,22 @@ services:
     mem_limit: 6000m  # E235: was 2200m (E229: one replay = parent + workers at ~780 MB each, OOM-killed at 2200m). Two heavy runs may now overlap (RUNNER_MAX_HEAVY=2, 3 pool processes each); RUNNER_MIN_FREE_MB holds the 2nd back when memory is short. VM had ~9 GB free: lower RUNNER_MAX_HEAVY / RUNNER_POOL_JOBS if the kernel log shows OOM kills.
     mem_reservation: 128m
 
+  invest-service:
+    build:
+      context: ./services/invest-service
+    ports:
+      - "127.0.0.1:8013:8013"
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      SESSION_SECRET_REAL_TRADE: ${SESSION_SECRET_REAL_TRADE:-}
+      SESSION_SECRET_POSITION_STOCKS: ${SESSION_SECRET_POSITION_STOCKS:-}
+      MARKET_DATA_URL: http://market-data-service:8001
+      INVEST_SLOTS: ${INVEST_SLOTS:-08:45,09:25,12:30,15:05,16:10}
+    volumes:
+      - invest-data:/data/invest
+    restart: unless-stopped
+    mem_limit: 400m
+
   # F&O options (Nifty / Sensex CE-PE buying). Ships with the engine OFF and mode DEMO: nothing trades until switched on from Real Money Calibration > F&O.
   fno-options-service:
     build:
@@ -968,6 +984,7 @@ volumes:
   # E285 round 87: small files both trading services share (the account-wide Dhan order-call window)
   shared-runtime:
   runner-data:
+  invest-data:
   tsfm-hf-cache:
   tsfm-cache:
   kronos-hf-cache:

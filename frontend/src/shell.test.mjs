@@ -11,7 +11,7 @@ const adm = await import("./adminSession.ts");
 let n = 0; const test = (name, f) => { f(); n++; console.log("ok -", name); };
 
 const ORIGINAL_TABS = ["dashboard", "notifications", "training", "trades", "hot", "surprise", "ipo", "datafeed", "settings", "watchlist", "realtrade", "positionstocks", "fno", "calibration"];
-const ALL_TABS = [...ORIGINAL_TABS, "selfimprove"];   // E567: the 15th tab, Self Improve System
+const ALL_TABS = [...ORIGINAL_TABS, "selfimprove", "invest"];   // E567: the 15th tab, Self Improve System
 
 /* ---------- navigation model ---------- */
 test("the 14 old tab ids are all still there (no route or tab id changed) and the only new one is selfimprove", () => {
@@ -22,12 +22,12 @@ test("the 14 old tab ids are all still there (no route or tab id changed) and th
 test("five sections hold every tab exactly once, and each entry page belongs to its own section", () => {
   assert.deepEqual(nav.SECTIONS.map((s) => s.id), ["home", "markets", "trading", "paper", "system"]);
   const all = nav.SECTIONS.flatMap((s) => s.tabs);
-  assert.equal(all.length, 15); assert.equal(new Set(all).size, 15);
+  assert.equal(all.length, 16); assert.equal(new Set(all).size, 16);
   for (const s of nav.SECTIONS) assert.ok(s.tabs.includes(s.entry), `${s.id} entry`);
 });
 test("Markets = Hot Picks, Surprise, IPO, Watchlist; Trading = the five admin-login pages", () => {
   assert.deepEqual(nav.MARKETS_TABS, ["hot", "surprise", "ipo", "watchlist"]);
-  assert.deepEqual(nav.TRADING_TABS, ["realtrade", "positionstocks", "fno", "calibration", "selfimprove"]);
+  assert.deepEqual(nav.TRADING_TABS, ["realtrade", "positionstocks", "fno", "calibration", "selfimprove", "invest"]);
   assert.ok(nav.SECTIONS.find((s) => s.id === "trading").locked);
 });
 test("Paper Trades never shares a section with the real-money pages", () => {
@@ -65,7 +65,7 @@ test("the More drawer lists Paper and System, so every page stays reachable on a
 test("the five Trading pages are wrapped in AdminGate, with the same titles; no other page is", () => {
   const tc = rd("./components/app/TabContent.tsx");
   for (const t of ["Auto Trade", "Position Stocks", "F&O Options", "Real Money Calibration", "Self Improve System"]) assert.ok(tc.includes(`<AdminGate title="${t}"`), t);
-  assert.equal([...tc.matchAll(/<AdminGate /g)].length, 5);
+  assert.equal([...tc.matchAll(/<AdminGate /g)].length, 6);
 });
 test("AdminGate still logs in through adminAuth and keeps its gate state machine; storage keys are untouched", () => {
   const g = rd("./components/AdminGate.tsx");

@@ -295,7 +295,9 @@ class TestMarketHours:
 
     def test_real_clock_returns_bool(self):
         assert isinstance(tm.is_market_open(), bool)
-        assert tm.get_cache_ttl() in (300, 21600)
+        ttl = tm.get_cache_ttl()
+        # 300 open, 21600 closed; inside the post-close buffer (15:30 + STRUCTURE_BAR_CLOSE_BUFFER_MIN) it is a short 30..21600 s TTL, so the real clock can land there
+        assert ttl in (300, 21600) or (tm._close_buffer_remaining_s() > 0 and 30 <= ttl <= 21600)
 
     # Group 140: an NSE weekday holiday is closed, so it gets the long closed-market TTL.
     # 2026-10-02 (Fri, Gandhi Jayanti) and 2026-10-20 (Tue, Dussehra) are in _NSE_HOLIDAYS_2026.

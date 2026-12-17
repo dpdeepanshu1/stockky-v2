@@ -90,7 +90,9 @@ echo "trade window: $DAYS trading day(s) = $WIN_DAYS calendar day(s) ending $DAY
 if skipped gates; then record gates "skipped"; else
   hr "gates: scripts/gates_daily.sh $DAY"
   bash scripts/gates_daily.sh "$DAY"; rc=$?
-  case "$rc" in 0) record gates "ok (saved gates_out/gates_$DAY.txt)";; 3) record gates "no session on $DAY (weekend / holiday), nothing saved";; *) record gates "FAILED (exit $rc)";; esac
+  # round 735: a partial day is saved as partial_<DAY>.txt by gates_daily.sh, so the summary names that file (it used to say gates_<DAY>.txt, which does not exist then)
+  _gf="gates_out/gates_$DAY.txt"; [ -n "${PARTIAL_NOTE:-}" ] && _gf="gates_out/partial_$DAY.txt"
+  case "$rc" in 0) record gates "ok (saved $_gf)";; 3) record gates "no session on $DAY (weekend / holiday), nothing saved";; *) record gates "FAILED (exit $rc)";; esac
 fi
 
 if skipped trades; then record trades "skipped"; else

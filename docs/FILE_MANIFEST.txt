@@ -652,6 +652,7 @@ scripts/generate_secrets.py
 scripts/guard_log_summary.py
 scripts/healthcheck.sh
 scripts/hold_bucket_check.py
+scripts/install_or_cron.sh
 scripts/intraday_gate_backtest.py
 scripts/intraday_state_check.py
 scripts/kronos_backtest.py
@@ -730,7 +731,6 @@ scripts/test_drift_monitor.py
 scripts/test_e257_report_fixes.py
 scripts/test_entry_rules_backtest.py
 scripts/test_env_review_check.py
-scripts/test_invest_service_ci.py
 scripts/test_env_structure_check.py
 scripts/test_evidence_report.py
 scripts/test_exit_followup_study.py
@@ -750,6 +750,7 @@ scripts/test_guard_log_summary.py
 scripts/test_hold_bucket_check.py
 scripts/test_intraday_gate_backtest.py
 scripts/test_intraday_state_check.py
+scripts/test_invest_service_ci.py
 scripts/test_label_headlines.py
 scripts/test_legacy_gate_backtest.py
 scripts/test_live_vs_backtest.py
@@ -804,6 +805,7 @@ scripts/test_round730_eod_header_doc.py
 scripts/test_round731_exit_reading_trim.py
 scripts/test_round732_cap_names_priced.py
 scripts/test_round733_cap_checks.py
+scripts/test_round735_shadow_cron_summary.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
 scripts/test_short_exit_paths.py

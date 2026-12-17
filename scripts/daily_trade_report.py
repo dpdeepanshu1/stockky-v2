@@ -251,6 +251,62 @@ def failed_entry_section(rows: List[Dict[str, Any]], cuts: tuple = ("09:20", "09
     return L
 
 
+# round 735: SHADOW reads (description only, no rule is changed and nothing is replayed live). The 16 Dec review showed 55 trades entered in the 10:00 hour for -231 (win 30.9%) and
+# many closes inside the zone where charges (about 0.25-0.30 % a round trip) decide the sign. These two tables put those two questions next to each other every day so that a
+# rule change can be judged on many sessions, not on one. A cut here is a "what if no trade had been entered before HH:MM": it removes trades, it cannot show what a later entry
+# would have done (the price at 10:30 is not the price at 10:00).
+SHADOW_CUTS = ("09:45", "10:00", "10:15", "10:30", "11:00")
+SHADOW_SLICE_MIN = 30
+RET_ZONES = (("<= -1.0", None, -1.0), ("-1.0..-0.3", -1.0, -0.3), ("-0.3..+0.3 *", -0.3, 0.3), ("+0.3..+1.0", 0.3, 1.0), (">= +1.0", 1.0, None))
+
+
+def _entry_min(r: Dict[str, Any]) -> int:
+    return r["entry"].hour * 60 + r["entry"].minute
+
+
+def _hhmm(m: int) -> str:
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def _ret_zone(x: float) -> str:
+    for name, lo, hi in RET_ZONES:
+        if (lo is None or x > lo) and (hi is None or x <= hi):
+            return name
+    return RET_ZONES[-1][0]
+
+
+def shadow_section(rows: List[Dict[str, Any]], min_n: int = 8) -> List[str]:
+    """Round 735: (1) entries by 30-minute slice and the "no entries before HH:MM" what-if, (2) closes by return zone. Intraday rows only (the caller passes them). Empty when no rows."""
+    rows = [r for r in rows if r.get("entry") is not None]
+    if not rows:
+        return []
+    L = ["=" * 100, "SHADOW READS (description only: no rule changes from one session; see the evidence conditions in the gate summary)", "=" * 100, ""]
+    g = group(rows, lambda r: (_entry_min(r) // SHADOW_SLICE_MIN) * SHADOW_SLICE_MIN)
+    L += _table(f"Entries by {SHADOW_SLICE_MIN}-minute slice (IST)", {f"{_hhmm(k)}-{_hhmm(k + SHADOW_SLICE_MIN)}": v for k, v in g.items()},
+                [f"{_hhmm(k)}-{_hhmm(k + SHADOW_SLICE_MIN)}" for k in sorted(g)], min_n, "entered")
+    tot = stats(rows)
+    L += ["What if no trade had been ENTERED before the time below (the removed trades only; a later entry is not simulated):",
+          f"{'no entry before':<17}{'removed':>8}{'removed net':>13}{'kept':>7}{'kept net':>11}{'kept win %':>12}", "-" * 68]
+    for c in SHADOW_CUTS:
+        cm = int(c[:2]) * 60 + int(c[3:5])
+        gone = [r for r in rows if _entry_min(r) < cm]
+        kept = [r for r in rows if _entry_min(r) >= cm]
+        ks = stats(kept)
+        few = " (few)" if len(gone) < min_n else ""
+        L.append(f"{c:<17}{len(gone):>8}{money(sum(r['pnl'] for r in gone)):>13}{ks['n']:>7}{money(ks['net']):>11}{(ks['win_pct'] if ks['win_pct'] is not None else '-')!s:>12}{few}")
+    L += [f"{'(all trades)':<17}{0:>8}{money(0.0):>13}{tot['n']:>7}{money(tot['net']):>11}{(tot['win_pct'] if tot['win_pct'] is not None else '-')!s:>12}", ""]
+    zr = [r for r in rows if r.get("ret") is not None and r["ret"] == r["ret"] and abs(r["ret"]) != float("inf")]   # a nan / inf return belongs in no zone
+    if zr:
+        gz = group(zr, lambda r: _ret_zone(r["ret"]))
+        L += _table("Closes by return % (* = the zone where about 0.25-0.30 % of round-trip charges decides win or loss)", gz, [z[0] for z in RET_ZONES if z[0] in gz], min_n, "return %")
+        skipped = len(rows) - len(zr)
+        if skipped:
+            L.append(f"({skipped} trade(s) without a return % left out of the zone table)")
+    L += ["Shadow reads describe what already happened. A cut stays a candidate only after 3 sessions / 60 trades and a clear gain; it never loosens a gate and never changes live trading by itself.", ""]
+    return L
+
+
+
 def is_swing_row(r: Dict[str, Any]) -> bool:
     """Round 714 (E736): a swing-lane trade (labelled by the records feed), or any Real Trade position that was carried past its entry day (the lane's overnight hold)."""
     if r.get("swing"):
@@ -536,6 +592,8 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
         L += _os + ([""] if _os else [])
     _ts = trigger_split_section(rows)
     L += _ts + ([""] if _ts else [])
+    _sh = shadow_section(rows, min_n)
+    L += _sh
     # plain-words flags, only where there are enough trades
     flags: List[str] = []
     he = group(rows, lambda r: r["entry"].hour)

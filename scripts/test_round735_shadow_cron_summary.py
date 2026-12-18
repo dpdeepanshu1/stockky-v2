@@ -97,8 +97,8 @@ if [ "${1:-}" = "-l" ]; then [ -f "$f" ] && cat "$f" || { echo "no crontab for u
 ''')
 
 
-def _cron(args, d_: Path):
-    env = dict(os.environ, CRONTAB_BIN=str(d_ / "crontab"), REPO_DIR=str(d_ / "repo"))
+def _cron(args, d_: Path, tz="UTC"):
+    env = dict(os.environ, CRONTAB_BIN=str(d_ / "crontab"), REPO_DIR=str(d_ / "repo"), TZ=tz)
     return subprocess.run(["bash", str(HERE / "install_or_cron.sh"), *args], capture_output=True, text=True, env=env)
 
 
@@ -109,17 +109,40 @@ def test_install_or_cron_print_changes_nothing_install_is_idempotent_and_remove_
         _fake_crontab(t)
         (t / "store").write_text("0 1 * * * echo keep\n")
         r = _cron([], t)
-        assert r.returncode == 0 and "35 15 * * 1-5" in r.stdout and "CRON_TZ=Asia/Kolkata" in r.stdout
+        assert r.returncode == 0 and "5 10 * * 1-5" in r.stdout and "CRON_TZ" not in r.stdout.replace("no CRON_TZ needed", "")   # UTC VM: 15:35 IST = 10:05
         assert (t / "store").read_text() == "0 1 * * * echo keep\n"                 # print mode wrote nothing
         assert _cron(["--install"], t).returncode == 0 and _cron(["--install"], t).returncode == 0
         s = (t / "store").read_text()
-        assert s.count("save_or_lines.sh") == 1 and s.count("CRON_TZ=Asia/Kolkata") == 1 and "echo keep" in s
-        assert s.index("echo keep") < s.index("CRON_TZ")                              # our block is last
+        assert s.count("save_or_lines.sh") == 1 and "CRON_TZ=Asia/Kolkata" not in s and "echo keep" in s
+        assert any(x.startswith("5 10 * * 1-5 ") for x in s.splitlines())
+        assert s.index("echo keep") < s.index("save_or_lines")                        # our block is last
         assert (t / "repo" / "gates_out").is_dir()
         assert _cron(["--remove"], t).returncode == 0
         s = (t / "store").read_text()
-        assert "save_or_lines" not in s and "CRON_TZ" not in s and "echo keep" in s
+        assert "save_or_lines" not in s and "stockky-or-save" not in s and "echo keep" in s
         assert _cron(["--bogus"], t).returncode == 2
+
+
+def test_install_or_cron_converts_to_the_vm_clock_and_falls_back_to_cron_tz_only_when_the_day_differs():
+    for tz, want in (("UTC", "5 10 * * 1-5 "), ("Asia/Kolkata", "35 15 * * 1-5 "), ("America/New_York", None), ("Pacific/Auckland", None)):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / "repo").mkdir()
+            _fake_crontab(t)
+            assert _cron(["--install"], t, tz).returncode == 0
+            s = (t / "store").read_text()
+            line = next(x for x in s.splitlines() if "save_or_lines.sh" in x)
+            if want:
+                assert line.startswith(want) and "CRON_TZ=" not in s, (tz, line)
+            else:
+                assert "CRON_TZ=" not in s and line.split()[2:5] == ["*", "*", "1-5"], (tz, line)
+    with tempfile.TemporaryDirectory() as t:                                         # UTC+14: 10:05 UTC is 00:05 of the NEXT day -> CRON_TZ form
+        t = Path(t)
+        (t / "repo").mkdir()
+        _fake_crontab(t)
+        r = _cron(["--install"], t, "Pacific/Kiritimati")
+        s = (t / "store").read_text()
+        assert r.returncode == 0 and "CRON_TZ=Asia/Kolkata" in s and "35 15 * * 1-5 " in s and "CRON_TZ form" in r.stderr
 
 
 def test_install_or_cron_works_when_the_user_has_no_crontab_yet():

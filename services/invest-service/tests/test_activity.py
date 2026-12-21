@@ -1,5 +1,5 @@
 """The pipeline tracker (stages, progress, time estimate, log), the reasons behind a pick, the language setting and /activity."""
-import os, sys, tempfile
+import os, sys, tempfile, time
 os.environ["INVEST_DATA_DIR"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from datetime import datetime
@@ -261,6 +261,7 @@ def test_one_download_per_stock_scores_every_horizon(monkeypatch):
             return {"candles": [{"close": c, "high": h, "low": l} for c, h, l in zip(cl, hi, lo)]}
         return {"roe": 22, "roce": 25}
     monkeypatch.setattr(main, "http", fake_http)
+    main.market_cache[:] = [time.time() + 3600, 0.05]  # the market return is read once in 12 h, not per stock
     with main.fetch_cache():
         got = {h: main.analyze("TCS", h) for h in main.HORIZONS}
     assert len(calls) == 3 and all(got.values())  # history, fundamentals, news once

@@ -58,3 +58,71 @@ def test_buy_score_fixed_by_default():
         assert main.buy_score() == 75
     finally:
         main.save("settings", {}); main.save("shortlist", None)
+
+
+# ---- round 738: business-health gate, 12-month market strength, ETF trend guard ----
+def test_red_flags():
+    assert quality.red_flags(GOOD, False) == [] and quality.red_flags({}, False) == []  # a missing number never fails
+    assert quality.red_flags({"profit_margins": -4}, False) == ["loss"]
+    assert quality.red_flags({"earnings_growth": -5}, False) == [] and quality.red_flags({"earnings_growth": -30}, False) == ["profit"]
+    assert quality.red_flags({"roe": 5, "roce": 7}, False) == ["returns"] and quality.red_flags({"roe": 5, "roce": 12}, False) == []
+    assert quality.red_flags({"debt_to_equity": 3}, False) == ["debt"] and quality.red_flags({"debt_to_equity": 3}, True) == []
+    assert quality.red_flags({"promoter_pledging": 40}, False) == ["pledge"]
+
+
+def test_growth_around_a_loss_is_not_trusted():
+    assert "earnings_growth" not in quality.clean_growth({"earnings_growth": 100, "profit_margins": -8})   # loss doubled
+    assert "earnings_growth" not in quality.clean_growth({"earnings_growth": -250, "profit_margins": 6})   # loss to profit
+    assert quality.clean_growth({"earnings_growth": -30, "profit_margins": 6})["earnings_growth"] == -30
+
+
+def _pullback(f=None, **kw):
+    """A climb, a dip and a turn: inside the normal buy range (not a near-high breakout buy)."""
+    cl = [100 + i * .1 for i in range(280)] + [127, 126, 125, 124, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123.5, 124, 124.5, 125]
+    return main.score_series("TCS", cl, [x + 2 for x in cl], [x - 2 for x in cl], f=f, **kw)
+
+
+def test_red_flags_turn_buy_into_wait():
+    good = {**GOOD, "earnings_growth": 9}  # not enough for a near-high buy, so the BUY comes from the normal range
+    assert _pullback(good)["state"] == "BUY"
+    bad = _pullback({**good, "profit_margins": -3})
+    assert bad["state"] == "WAIT" and bad["red_flags"] == ["loss"] and bad["parts"]["profit"] == 0 and "earnings_growth" not in bad["facts"]
+    assert _pullback({**good, "roe": 4})["state"] == "WAIT"
+    assert _pullback({**good, "roe": 4}, horizon="short")["red_flags"] == []  # short term trades the price
+    main.save("settings", {"quality_gate": 0})
+    try:
+        assert _pullback({**good, "roe": 4})["state"] == "BUY"
+    finally:
+        main.save("settings", {})
+
+
+def test_market_strength():
+    ahead, behind = _pullback(GOOD, market=-0.10), _pullback(GOOD, market=0.60)
+    assert ahead["score"] > behind["score"] and ahead["lead"] > 0 > behind["lead"]
+    assert behind["parts"]["strength"] == 0 and "Nifty" in " ".join(x["en"] for x in explain(behind))
+    assert _pullback(GOOD)["lead"] is None and _pullback(GOOD, market=0.1, horizon="long")["lead"] is None
+    main.save("settings", {"market_strength": 0})
+    try:
+        assert "strength" not in _pullback(GOOD, market=0.1)["parts"]
+    finally:
+        main.save("settings", {})
+
+
+def test_weak_gold_etf_gets_no_money(monkeypatch):
+    def fake(url, body=None, timeout=45):
+        if "/history/" in url:
+            fall = "GOLDBEES" in url  # long fall: below the 200-day average
+            cl = [200 - i * .3 if fall else 100 + i * .1 for i in range(300)]
+            return {"candles": [{"close": x, "high": x + 1, "low": x - 1} for x in cl]}
+        return {}
+    monkeypatch.setattr(main, "http", fake)
+    main.save("settings", {"etf_guard": 1})
+    main.save("holdings", {}); main.save("cash", 10000)
+    main.scan("mid", ["NIFTYBEES", "GOLDBEES"])
+    p = main.plan(10000, "mid")
+    assert [x["symbol"] for x in p["positions"]] == ["NIFTYBEES"] and p["skipped"][0]["symbol"] == "GOLDBEES"
+    main.save("settings", {"etf_guard": 0})
+    try:
+        assert "GOLDBEES" in [x["symbol"] for x in main.plan(10000, "mid")["positions"]]
+    finally:
+        main.save("settings", {})

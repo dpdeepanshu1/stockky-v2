@@ -47,6 +47,15 @@ M = {
     "r_apart": ("Moves differently from what you hold (highest correlation {corr}, limit {limit:g})", "Aapke holdings se alag chalta hai (sabse zyada correlation {corr}, limit {limit:g})"),
     "r_weak_market": ("The market is weak, so this buy is part of the smaller allowance", "Market kamzor hai, isliye ye kharid chhote allowance ka hissa hai"),
     # why a stock is suggested
+    "r_returns": ("Price change: 1 week {w}, 1 month {m1}, 3 months {m3}, 6 months {m6}, 1 year {y}", "Price badlaav: 1 hafta {w}, 1 mahina {m1}, 3 mahine {m3}, 6 mahine {m6}, 1 saal {y}"),
+    "r_beats": ("Over 6 months it beat {p}% of {peers}", "6 mahine me ye {peers} ke {p}% stocks se aage raha"),
+    "r_sector_strong": ("{sector} is one of the leading sectors now", "{sector} abhi aage chalne wale sectors me hai"),
+    "r_sector_weak": ("{sector} is one of the weak sectors now, so a higher score is needed", "{sector} abhi kamzor sectors me hai, isliye zyada score chahiye"),
+    "r_need": ("Score needed to buy here: {need}", "Yahan kharidne ke liye score chahiye: {need}"),
+    "r_spike": ("Very sharp rise this week, unusual for this stock and its sector: wait", "Is hafte bahut tez chadha, is stock aur sector ke hisaab se asaamanya: ruko"),
+    "r_knife": ("Very sharp fall this week: wait for it to settle", "Is hafte bahut tez gira: sambhalne ka intezaar karo"),
+    "r_jump": ("A huge one-day jump in the last month: such stocks often give it back, wait", "Pichle mahine ek din me bahut bada uchhaal: aise stock aksar wapas dete hain, ruko"),
+    "r_lagging": ("Near the bottom of its sector over 3 and 6 months: wait", "3 aur 6 mahine me apne sector me sabse peeche walon me: ruko"),
     "r_above200": ("Price ₹{p} is above its 200-day average (₹{avg}): the long trend is up", "Price ₹{p} 200-din ke average (₹{avg}) se upar hai: lamba trend upar hai"),
     "r_below200": ("Price ₹{p} is below its 200-day average (₹{avg}): the long trend is down", "Price ₹{p} 200-din ke average (₹{avg}) se neeche hai: lamba trend neeche hai"),
     "r_golden": ("50-day average is above the 200-day average: the trend is healthy", "50-din ka average 200-din se upar hai: trend sehatmand hai"),
@@ -78,6 +87,10 @@ M = {
     "r_high_ok": ("Near its {years}-year high and passed the growth, returns, valuation and volume checks", "{years} saal ke high ke paas hai aur growth, return, valuation, volume ke check pass hain"),
     "r_high_no": ("Near its {years}-year high without enough proof (failed: {what}): do not chase", "{years} saal ke high ke paas hai par saboot kam hai (fail: {what}): peeche mat bhaago"),
     "r_breakout": ("Strong stock near its high: only half size, keep the stop", "High ke paas mazboot stock: aadha hi lagao, stop zaroor rakho"),
+    "r_red_flags": ("Business health check failed ({what}): do not buy now", "Business health check fail ({what}): abhi mat kharido"),
+    "r_leads": ("Did {gap}% better than Nifty over 12 months", "12 mahine me Nifty se {gap}% aage"),
+    "r_trails": ("Did {gap}% worse than Nifty over 12 months", "12 mahine me Nifty se {gap}% peeche"),
+    "skip_etf_weak": ("Skipped {sym}: it is below its 200-day average", "Chhoda {sym}: 200-din average se neeche hai"),
     "r_falling": ("Still falling (below its 5-day average and lower than 3 days ago): wait for it to turn", "Abhi gir raha hai (5-din average se neeche aur 3 din pehle se kam): palatne ka intezaar karo"),
     "r_pledge_bad": ("Promoters have pledged {v:g}% of their shares", "Promoters ne {v:g}% shares girvi rakhe hain"),
     "r_news_good": ("Recent news is positive (news score {v:g})", "Haal ki khabar achhi hai (news score {v:g})"),
@@ -161,6 +174,11 @@ def explain(r, limits=None):
             add("warn", "r_high_no", years=r.get("years", 1), what=", ".join(r["high_failed"]))
         else:
             add("good", "r_high_ok", years=r.get("years", 1))
+    if r.get("red_flags"):
+        add("warn", "r_red_flags", what=", ".join(r["red_flags"]))
+    lead = r.get("lead")
+    if lead is not None and abs(lead) >= 10:
+        add("good" if lead > 0 else "warn", "r_leads" if lead > 0 else "r_trails", gap=abs(lead))
     if r.get("breakout"):
         add("warn", "r_breakout")
     if r.get("falling") and not r.get("allocation"):
@@ -171,7 +189,7 @@ def explain(r, limits=None):
         add("good", "r_buy_zone", low=r["buy_low"], high=r["buy_high"])
     elif r.get("weak"):
         add("warn", "r_wait_weak")
-    elif "buy_low" in r and "buy_high" in r and not r.get("falling") and not r.get("high_failed"):
+    elif "buy_low" in r and "buy_high" in r and not r.get("falling") and not r.get("high_failed") and not r.get("waits"):
         add("info", "r_wait", low=r["buy_low"], high=r["buy_high"])
     if not r.get("allocation") and all(k in r for k in ("stop", "buy_low", "buy_high", "target1", "target2")):
         mid = (r["buy_low"] + r["buy_high"]) / 2
@@ -181,5 +199,19 @@ def explain(r, limits=None):
         add("info", "r_short_rule")
     if r.get("sector") == "ETF" and limits and limits.get("etf_pct") is not None:
         add("info", "r_etf", pct=limits["etf_pct"])
+    rets = r.get("returns") or {}
+    if rets:
+        show = lambda k: f"{rets[k]:+g}%" if k in rets else "-"
+        add("info", "r_returns", w=show("r1w"), m1=show("r1m"), m3=show("r3m"), m6=show("r6m"), y=show("r1y"))
+    beat = _num((r.get("beats") or {}).get("r6m"))
+    if beat is not None and (beat >= 60 or beat <= 40):
+        add("good" if beat >= 60 else "warn", "r_beats", p=round(beat), peers=f'{r.get("sector")} sector' if r.get("peers_in") == "sector" else "market")
+    strength = _num(r.get("sector_strength"))
+    if strength is not None and (strength > 66 or strength < 33):
+        add("good" if strength > 66 else "warn", "r_sector_strong" if strength > 66 else "r_sector_weak", sector=r.get("sector"))
+    for code in r.get("waits") or []:
+        add("warn", f"r_{code}")
+    if r.get("need") and r["need"] != 65:
+        add("info", "r_need", need=r["need"])
     order = {"good": 0, "warn": 1, "info": 2}
     return sorted(out, key=lambda x: order[x["tone"]])

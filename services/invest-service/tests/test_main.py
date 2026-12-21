@@ -63,7 +63,7 @@ def test_500_stock_shortlist(monkeypatch):
     monkeypatch.setattr(main, "SCAN_DELAY", 0)
     main.build_shortlist()
     c = main.load("shortlist", {})
-    assert len(main.UNIVERSE) >= 500 and c["count"] == len(main.UNIVERSE) and len(c["symbols"]) == 60
+    assert len(main.UNIVERSE) >= 495 and c["count"] == len(main.UNIVERSE) and len(c["symbols"]) == 60
     monkeypatch.setattr(main, "http", lambda *a, **k: None)
     main.build_shortlist()
     assert main.load("shortlist", {})["symbols"] == c["symbols"] and main.progress["error"]

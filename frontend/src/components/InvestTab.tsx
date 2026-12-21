@@ -12,7 +12,7 @@ import { failureKind, needsReload, pollDelay, rupees, type Activity, type Lang }
 
 type TabId = "today" | "plan" | "stocks" | "money" | "records" | "settings";
 const LANG_KEY = "invest_lang";
-const SETTINGS: [string, TextKey][] = [["max_stock_pct", "s_max_stock_pct"], ["max_sector_pct", "s_max_sector_pct"], ["weak_deploy_pct", "s_weak_deploy_pct"], ["sell_score", "s_sell_score"], ["slab_pct", "s_slab_pct"], ["max_corr_pct", "s_max_corr_pct"], ["slots", "s_slots"]];
+const SETTINGS: [string, TextKey][] = [["max_stock_pct", "s_max_stock_pct"], ["max_sector_pct", "s_max_sector_pct"], ["weak_deploy_pct", "s_weak_deploy_pct"], ["sell_score", "s_sell_score"], ["slab_pct", "s_slab_pct"], ["max_corr_pct", "s_max_corr_pct"], ["sector_rules", "s_sector_rules"], ["slots", "s_slots"]];
 const ACTION_TONE: Record<string, "ok" | "bad" | "warn" | "neutral"> = { SELL: "bad", "BOOK HALF": "ok", WEAK: "warn", SWITCH: "warn", CHECK: "warn", "NO PRICE": "warn", "HOLD / ADD": "ok", "WATCHLIST BUY": "ok", HOLD: "neutral" };
 const ACTION_MARK = { ok: "✓", bad: "✕", warn: "⚠", neutral: "•" } as const;
 

@@ -671,6 +671,7 @@ scripts/no_setup_readiness.py
 scripts/nse_mcp_probe.py
 scripts/opening_replay.py
 scripts/oracle-vm-tune.sh
+scripts/oracle_slow_report.py
 scripts/p8_retest_evidence.py
 scripts/preopen_momentum_study.py
 scripts/price_source_allowlist.txt
@@ -806,6 +807,7 @@ scripts/test_round731_exit_reading_trim.py
 scripts/test_round732_cap_names_priced.py
 scripts/test_round733_cap_checks.py
 scripts/test_round735_shadow_cron_summary.py
+scripts/test_round736_slow_report_fingerprint.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
 scripts/test_short_exit_paths.py

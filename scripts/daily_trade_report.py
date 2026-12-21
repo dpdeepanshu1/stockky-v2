@@ -357,6 +357,62 @@ def trigger_split_section(rows: List[Dict[str, Any]]) -> List[str]:
     return L
 
 
+# round 736: FAILED-ENTRY FINGERPRINT. Real Trade failed entries (11 in the 15-21 Dec window, 0 % win, -180) were 14 of 32 intraday trades by count and nearly the whole window loss, but
+# the report only listed them. This puts failed and other Real Trade entries side by side on what is known at ENTRY time (entry minute, order of the entry inside its day), so a
+# pattern (for example "the later the entry in the batch, the more fail") can be seen over several sessions. Description only: no rule, gate or order is touched.
+FP_ORDER_BUCKETS = (("1st-3rd entry of the day", 1, 3), ("4th-6th entry of the day", 4, 6), ("7th entry or later", 7, None))
+FP_WINDOWS = (("before 09:50", None, 9 * 60 + 50), ("09:50-10:00", 9 * 60 + 50, 10 * 60), ("10:00-10:10", 10 * 60, 10 * 60 + 10), ("10:10 or later", 10 * 60 + 10, None))
+
+
+def _median_hhmm(rs: List[Dict[str, Any]]) -> str:
+    import statistics
+    return _hhmm(int(statistics.median([_entry_min(r) for r in rs]))) if rs else "-"
+
+
+def _median_held(rs: List[Dict[str, Any]]) -> str:
+    import statistics
+    return fmt_hold(statistics.median([r["held_min"] for r in rs])) if rs else "-"
+
+
+def failed_fingerprint_section(rows: List[Dict[str, Any]], min_n: int = 8) -> List[str]:
+    """Round 736: Real Trade intraday trades, failed entries against the rest: size, win %, net, median entry time and hold, then the failed share by order of entry inside its day
+    and by entry window. Empty list without a Real Trade failed entry."""
+    base = [r for r in rows if r.get("service") == "real-trade" and not is_swing_row(r) and r.get("entry") is not None]
+    if not any(is_failed_entry(r["reason"]) for r in base):
+        return []
+    rank: Dict[int, int] = {}
+    for day in {r["entry"].date() for r in base}:
+        for i, r in enumerate(sorted((x for x in base if x["entry"].date() == day), key=lambda x: (x["entry"], str(x["symbol"]))), 1):
+            rank[id(r)] = i
+    L = ["", "=" * 100, "REAL TRADE FAILED-ENTRY FINGERPRINT (failed vs the rest; what is known at entry only)", "=" * 100]
+    L.append(f"  {'group':<14}{'trades':>7}{'win %':>8}{'net P&L':>10}{'avg ret %':>11}{'median entry':>14}{'median held':>13}")
+    for name, rs in (("failed entry", [r for r in base if is_failed_entry(r["reason"])]), ("all others", [r for r in base if not is_failed_entry(r["reason"])])):
+        if not rs:
+            continue
+        st = stats(rs)
+        rets = [r["ret"] for r in rs if r.get("ret") is not None and r["ret"] == r["ret"] and abs(r["ret"]) != float("inf")]
+        avg = f"{sum(rets) / len(rets):+.2f}" if rets else "-"
+        L.append(f"  {name:<14}{st['n']:>7}{st['win_pct']:>8}{money(st['net']):>10}{avg:>11}{_median_hhmm(rs):>14}{_median_held(rs):>13}")
+
+    def block(title: str, buckets) -> None:
+        L.append("")
+        L.append(f"  {title:<28}{'trades':>7}{'failed':>8}{'failed %':>10}{'net P&L':>10}")
+        for name, lo, hi in buckets:
+            b = [r for r in base if (lo is None or key(r) >= lo) and (hi is None or key(r) <= hi)]
+            if not b:
+                continue
+            f = [r for r in b if is_failed_entry(r["reason"])]
+            few = " (few)" if len(b) < min_n else ""
+            L.append(f"  {name:<28}{len(b):>7}{len(f):>8}{round(100.0 * len(f) / len(b), 1):>10}{money(sum(r['pnl'] for r in b)):>10}{few}")
+
+    key = lambda r: rank[id(r)]   # noqa: E731
+    block("order of entry in its day", FP_ORDER_BUCKETS)
+    key = _entry_min   # noqa: F811
+    block("entry window (IST)", tuple((n, lo, None if hi is None else hi - 1) for n, lo, hi in FP_WINDOWS))
+    L += ["", "  (read it over 3+ sessions: a failed % that stays high in one row is a lead for the exit / entry audit, not a rule. Whether the names recovered after the exit: exit_outcome_report, row failed_entry_exit.)"]
+    return L
+
+
 _OR_PATTERNS = {"real-trade": re.compile(r"REAL (\S+) ENTRY_GATE_OR"), "position-stocks": re.compile(r"entry: (\S+) ENTRY_GATE_OR")}
 
 
@@ -592,6 +648,8 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
         L += _os + ([""] if _os else [])
     _ts = trigger_split_section(rows)
     L += _ts + ([""] if _ts else [])
+    _fp = failed_fingerprint_section(rows, min_n)
+    L += _fp + ([""] if _fp else [])
     _sh = shadow_section(rows, min_n)
     L += _sh
     # plain-words flags, only where there are enough trades

@@ -3,6 +3,7 @@ import json, os, sqlite3, statistics, threading, time, urllib.parse, urllib.requ
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Header, HTTPException
 import activity
+import quality
 import session_keys
 import tax
 from messages import explain, say
@@ -22,6 +23,7 @@ CORE = list(UNIVERSE)  # hand-picked names: always analysed in full
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "universe.json")) as fh:
     for _s, _sec in json.load(fh)["stocks"].items():
         UNIVERSE.setdefault(_s, _sec)
+UNIVERSE = {s: quality.SECTORS.get(sec, sec) for s, sec in UNIVERSE.items()}
 SCAN_DELAY = float(((os.getenv("INVEST_SCAN_DELAY") or "").strip() or "0.35"))
 progress = {"running": False, "done": 0, "total": 0, "error": ""}
 build_lock = threading.Lock()
@@ -61,7 +63,7 @@ def num_text(x):
     return v if 0 < v < 100000 else None
 
 def cfg():
-    return {"max_stock_pct": 20, "max_sector_pct": 25, "weak_deploy_pct": 35, "sell_score": 45, "slab_pct": 30, "max_corr_pct": 70, "lang": "hi", "slots": ",".join(SLOTS), **load("settings", {})}
+    return {"max_stock_pct": 20, "max_sector_pct": 25, "weak_deploy_pct": 35, "sell_score": 45, "slab_pct": 30, "max_corr_pct": 70, "entry_guard": 1, "breakout": 1, "adaptive_score": 0, "lang": "hi", "slots": ",".join(SLOTS), **load("settings", {})}
 
 CORR_DAYS, CORR_MIN_DAYS = 120, 60  # about 6 months of daily moves; fewer than 60 shared days says nothing
 returns_cache = {}
@@ -145,16 +147,44 @@ def _fetch(sym, light):
     if cache is not None and not light and sym in cache:
         return cache[sym]
     q = urllib.parse.quote(sym, safe="")
-    c = [x for x in (http(f"{MD}/history/{q}?period=2y") or {}).get("candles", []) if (num(x.get("close")) or 0) > 0]
+    c = [x for x in (http(f"{MD}/history/{q}?period={'2y' if light else '5y'}") or {}).get("candles", []) if (num(x.get("close")) or 0) > 0]
     res = None
     if len(c) >= 200:
         etf = UNIVERSE.get(sym) == "ETF"
         f = {} if etf or light else (http(f"{MD}/fundamentals/{q}") or {})
         n = {} if etf or light else (http(f"{AN}/news/analyze/{q}", timeout=60) or {})
         res = (c, f, n)
+        remember_pe(sym, f)
     if cache is not None and not light:
         cache[sym] = res
     return res
+
+def remember_pe(sym, f):
+    """One row per stock in the peer table; it fills up run by run, so the industry P/E gets better with time."""
+    pe = num((f or {}).get("pe_ratio"))
+    if pe is None:
+        return
+    with lock:
+        store = load("peers", {})
+        store[sym] = [pe, str(f.get("industry") or ""), UNIVERSE.get(sym, "Other"), time.time()]
+        save("peers", store)
+
+def fill_peers(limit=None):
+    """Fetch fundamentals (only) for the stocks whose P/E is missing or oldest, a few per run."""
+    limit = int((os.getenv("INVEST_PE_FILL") or "").strip() or 25) if limit is None else limit
+    store, asked = load("peers", {}), load("peers_asked", {})
+    due_list = sorted((s for s in UNIVERSE if UNIVERSE[s] != "ETF" and time.time() - max(asked.get(s, 0), store.get(s, [0, 0, 0, 0])[3]) > 14 * 86400),
+                      key=lambda s: asked.get(s, 0))[:max(0, limit)]
+    misses = 0
+    for s in due_list:
+        f = http(f"{MD}/fundamentals/{urllib.parse.quote(s, safe='')}", timeout=30)
+        misses = 0 if f else misses + 1
+        if misses >= 5:  # market-data is down or rate limited: try again next run
+            break
+        asked[s] = time.time()
+        remember_pe(s, f)
+        time.sleep(SCAN_DELAY)
+    save("peers_asked", asked)
 
 def analyze(sym, horizon="mid", light=False):
     got = _fetch(sym, light)
@@ -163,11 +193,12 @@ def analyze(sym, horizon="mid", light=False):
     c, f, n = got
     remember_returns(sym, c)
     try:  # a candle without high / low, or a zero price, skips this one stock instead of stopping the whole scan
-        return score_series(sym, [x["close"] for x in c], [num(x.get("high")) or x["close"] for x in c], [num(x.get("low")) or x["close"] for x in c], horizon, f, n)
+        return score_series(sym, [x["close"] for x in c], [num(x.get("high")) or x["close"] for x in c], [num(x.get("low")) or x["close"] for x in c], horizon, f, n,
+                            volumes=[num(x.get("volume")) or 0 for x in c])
     except (ArithmeticError, IndexError, KeyError, TypeError, ValueError):
         return None
 
-def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknown=True):
+def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknown=True, volumes=()):
     """Score and price levels from at least 200 daily bars. The app and backtest.py both use this."""
     f, n = f or {}, n or {}
     p, s50, s200 = cl[-1], sum(cl[-50:]) / 50, sum(cl[-200:]) / 200
@@ -197,7 +228,11 @@ def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknow
     add("debt", "debt_to_equity", lambda v: 100 - v * 40)
     add("sales", "revenue_growth", lambda v: 30 + v * 3)
     add("profit", "earnings_growth", lambda v: 30 + v * 2.5)
-    add("value", "pe_ratio", lambda v: 110 - v * 1.5 if v > 0 else 10)
+    pe = None if etf else num(f.get("pe_ratio"))
+    peers = None
+    if pe is not None:
+        peers = quality.peer_pe(load("peers", {}), sym, str(f.get("industry") or ""), UNIVERSE.get(sym, "Other"))
+        parts["value"] = quality.value_score(pe, peers, num(f.get("earnings_growth")))
     add("pledge", "promoter_pledging", lambda v: 100 - v * 2)
     if num(n.get("news_score")) is not None and n.get("headline_count"):
         parts["news"] = n["news_score"]
@@ -208,15 +243,41 @@ def score_series(sym, cl, highs, lows, horizon="mid", f=None, n=None, cap_unknow
         score = min(score, 60)  # fundamentals unknown: never a top pick
     anchor = min(p, s50)
     lo, hi = max(anchor - (0.5 if horizon == "short" else 1) * atr, s200), max(anchor + 0.5 * atr, s200 * 1.02)
+    wait = p < s200 or (horizon == "short" and p < s50)  # a short-term buy needs the price above both averages
+    state = "WAIT" if wait else "BUY" if p <= hi * 1.005 else "WAIT"
+    guard = bool(cfg()["entry_guard"]) and quality.falling(cl)
+    # near the high of the data we have: buy only with proof. Without fundamentals (backtest, price-only scan) there is nothing to check.
+    top = max(highs)
+    years = max(1, round(len(cl) / 250))
+    near_high = bool(cap_unknown and not etf and f and p >= top * 0.97)
+    failed, breakout = [], False
+    if near_high:
+        failed = quality.high_check(f, peers, list(volumes), UNIVERSE.get(sym) in ("Banks", "Financials", "Insurance"))
+        if failed:
+            state = "WAIT"
+        elif cfg()["breakout"] and not wait and state == "WAIT" and horizon != "short" and p <= s50 + 3 * atr:
+            state, breakout = "BUY", True  # proven, not stretched: a small first buy near the price instead of waiting for a dip
+            lo, hi = max(p - 0.75 * atr, s200), p + 0.25 * atr
+    if guard and state == "BUY":
+        state, breakout = "WAIT", False
     stop = max(lo - hz["atr"] * atr, lo * hz["floor"])
     risk = (lo + hi) / 2 - stop
-    wait = p < s200 or (horizon == "short" and p < s50)  # a short-term buy needs the price above both averages
+    facts = {k: v for k in ("roe", "roce", "debt_to_equity", "revenue_growth", "earnings_growth", "pe_ratio", "promoter_pledging") if (v := num(f.get(k))) is not None}
+    if peers and pe is not None:
+        facts.update(peer_pe=peers[0], peer_count=peers[1], peer_scope=peers[2], peer_name=peers[3])
     return {"symbol": sym, "sector": UNIVERSE.get(sym, "Other"), "price": round(p, 2), "score": round(score), "buy_low": round(lo, 2), "buy_high": round(hi, 2),
             "stop": round(stop, 2), "target1": round(hi + hz["t1"] * risk, 2), "target2": round(hi + hz["t2"] * risk, 2),
-            "horizon": horizon, "weak": p < s200, "state": "WAIT" if wait else "BUY" if p <= hi * 1.005 else "WAIT", "parts": {k: round(v) for k, v in parts.items()},
+            "horizon": horizon, "weak": p < s200, "state": state, "falling": guard, "near_high": near_high, "high": round(top, 2), "years": years,
+            "high_failed": failed, "breakout": breakout, "parts": {k: round(v) for k, v in parts.items()},
             "sig": sig, "sma50": round(s50, 2), "sma200": round(s200, 2), "dd": round(dd * 100), "capped": capped,
-            "facts": {k: v for k in ("roe", "roce", "debt_to_equity", "revenue_growth", "earnings_growth", "pe_ratio", "promoter_pledging") if (v := num(f.get(k))) is not None},
-            "news": {"score": n["news_score"], "count": n.get("headline_count")} if "news" in parts else {}}
+            "facts": facts, "news": {"score": n["news_score"], "count": n.get("headline_count")} if "news" in parts else {}}
+
+def buy_score():
+    """65. With adaptive_score on it rises in a thin market; off by default because the replay did worse with it."""
+    if not cfg()["adaptive_score"]:
+        return 65
+    c = load("shortlist", None) or {}
+    return quality.min_score(c["up"] / c["count"] if c.get("count") and "up" in c else None)
 
 def build_shortlist(top=60, owned=False):
     """Stage 1: price history only for every stock; the best `top` uptrends go on to fundamentals + news.
@@ -246,7 +307,7 @@ def build_shortlist(top=60, owned=False):
             if track:
                 pipe.log("log_prices_fail", "err", got=got, total=total); pipe.fail("prices", progress["error"])
             return
-        save("shortlist", {"ts": time.time(), "count": got, "symbols": [s for _, s in sorted(found, reverse=True)[:top]]})
+        save("shortlist", {"ts": time.time(), "count": got, "up": len(found), "symbols": [s for _, s in sorted(found, reverse=True)[:top]]})
         # old rankings stay until the deep analysis replaces them: the pages keep working during a scan
         if track:
             pipe.finish("prices"); pipe.log("log_prices_done", "ok", got=got, total=total, up=len(found))
@@ -294,7 +355,11 @@ def shortlist(build=True):
 
 def scan(horizon, names=None, on_step=None):
     rows = []
-    for s in (shortlist() if names is None else names):
+    names = shortlist() if names is None else names
+    if getattr(_ctx, "raw", None) is not None:
+        for s in names:  # download all first, so the first stock is compared with the same peers as the last
+            _fetch(s, False)
+    for s in names:
         a = analyze(s, horizon)
         if a:
             rows.append(a)
@@ -347,9 +412,13 @@ def plan(budget, horizon):
     room_left = max(0, min(budget, c["weak_deploy_pct"] / 100 * (budget + recent) - recent)) if weak else budget
     def add(r, amount):
         nonlocal left, room_left
+        if r.get("breakout"):
+            amount /= 2  # half size near the high: this entry is not covered by the backtest
         qty = int(max(0, min(amount, left, room_left)) // r["price"])
         if qty and not (held and qty * r["price"] < MIN_ORDER):
             paid = qty * r["price"]
+            if r["sector"] == "ETF":
+                r = {**r, "allocation": True}  # a fixed share of the portfolio, not a timed trade
             why = explain(r, limits={"etf_pct": ETF_PCT * 100})
             if r["sector"] != "ETF":
                 if r["sector"] != "Other":
@@ -367,11 +436,12 @@ def plan(budget, horizon):
     money = min(left, room_left)
     slots = min(5, int(money // MIN_ORDER)) if held else 5  # later rounds: fewer orders, each worth its charges
     dearest = min(total * cap, money / slots) if held and slots else total * cap
+    need = buy_score()
     for r in rows:
         if len(picks) >= slots:
             break
         room = r["sector"] == "Other" or c["max_sector_pct"] / 100 * total - value.get(r["sector"], 0) >= max(r["price"], MIN_ORDER if held else 0)
-        if r["sector"] != "ETF" and r["score"] >= 65 and r["state"] == "BUY" and r["symbol"] not in held and r["price"] <= dearest and room and (r["sector"] == "Other" or sectors.get(r["sector"], 0) < 1):
+        if r["sector"] != "ETF" and r["score"] >= need and r["state"] == "BUY" and r["symbol"] not in held and r["price"] <= dearest and room and (r["sector"] == "Other" or sectors.get(r["sector"], 0) < 1):
             match, complete = closest(r["symbol"], list(held) + [p["symbol"] for p in picks])
             if match and match["corr"] > c["max_corr_pct"] / 100:
                 skipped.append({"symbol": r["symbol"], **match, "reason": say("skip_corr", other=match["with"], corr=match["corr"], limit=c["max_corr_pct"])})
@@ -386,7 +456,7 @@ def plan(budget, horizon):
         note = say("note_building")
     elif not out and budget >= MIN_ORDER:
         note = say("note_weak_market", days=WEAK_DAYS, pct=c["weak_deploy_pct"]) if weak and room_left < MIN_ORDER else say("note_nothing")
-    return {"budget": budget, "horizon": horizon, "positions": out, "cash_left": round(left, 2), "weak_market": weak, "building": not rows, "skipped": skipped[:10], "note": note["hi"], "note_en": note["en"]}
+    return {"budget": budget, "horizon": horizon, "positions": out, "cash_left": round(left, 2), "min_score": need, "weak_market": weak, "building": not rows, "skipped": skipped[:10], "note": note["hi"], "note_en": note["en"]}
 
 def update_levels(h, price):
     """Move the stop up as the price rises. It never moves down."""
@@ -480,7 +550,7 @@ def _review(held, horizons, names, track):
             act, why = ("SWITCH", say("switch", score=score, best=best["symbol"], best_score=best["score"])) if best else ("SELL", say("weak_sell", score=score))
         elif score is not None and h.get("score") and h["score"] - score >= 20:
             act, why = "CHECK", say("check", old=h["score"], score=score)
-        elif a and a["buy_low"] <= price <= a["buy_high"] and score >= 70:
+        elif a and a["state"] == "BUY" and a["buy_low"] <= price <= a["buy_high"] and score >= max(70, buy_score()):
             act, why = "HOLD / ADD", say("hold_add")
         else:
             act, why = "HOLD", say("hold", score=score)
@@ -506,7 +576,7 @@ def _review(held, horizons, names, track):
                 pairs.append({"a": x, "b": y, "corr": round(v, 2)})
     ideas = []
     for r in scans["mid"].values():
-        if r["state"] == "BUY" and r["score"] >= 65 and r["symbol"] not in held and not too_close(r["symbol"], list(held) + [i["symbol"] for i in ideas]):
+        if r["state"] == "BUY" and r["score"] >= buy_score() and r["symbol"] not in held and not too_close(r["symbol"], list(held) + [i["symbol"] for i in ideas]):
             ideas.append({**r, "reasons": explain(r)})
         if len(ideas) == 3:
             break
@@ -575,6 +645,7 @@ def run_auto(slot):
             pipe.log("log_market_closed", "warn")
         else:
             review(owned=True)
+        fill_peers()  # after the advice, so it never delays it
         pipe.end(True)
     except Exception as e:
         print("review failed:", e)
@@ -840,7 +911,7 @@ def set_settings(changes: dict):
             new[k] = ",".join(parts)
         elif k == "lang" and v in ("en", "hi"):
             new[k] = v
-        elif k in ("max_stock_pct", "max_sector_pct", "weak_deploy_pct", "sell_score", "slab_pct", "max_corr_pct") and num(v) is not None and 0 <= v <= 100:
+        elif k in ("max_stock_pct", "max_sector_pct", "weak_deploy_pct", "sell_score", "slab_pct", "max_corr_pct", "entry_guard", "breakout", "adaptive_score") and num(v) is not None and 0 <= v <= 100:
             new[k] = v
         else:
             raise HTTPException(400, f"{k}: value galat (0 se 100)")

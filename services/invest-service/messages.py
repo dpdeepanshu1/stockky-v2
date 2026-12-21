@@ -72,6 +72,13 @@ M = {
     "r_profit_bad": ("Profit growth only {v:g}%", "Profit growth sirf {v:g}%"),
     "r_pe_good": ("Fair valuation (P/E {v:g})", "Theek valuation (P/E {v:g})"),
     "r_pe_bad": ("Expensive valuation (P/E {v:g})", "Mehenga valuation (P/E {v:g})"),
+    "r_pe_peer_good": ("P/E {v:g} against {group} median {m:g} ({n} stocks): fair or cheap", "P/E {v:g}, {group} ka median {m:g} ({n} stocks): theek ya sasta"),
+    "r_pe_peer_mid": ("P/E {v:g} against {group} median {m:g} ({n} stocks): a little above peers", "P/E {v:g}, {group} ka median {m:g} ({n} stocks): peers se thoda upar"),
+    "r_pe_peer_bad": ("P/E {v:g} against {group} median {m:g} ({n} stocks): expensive for its group", "P/E {v:g}, {group} ka median {m:g} ({n} stocks): apne group me mehenga"),
+    "r_high_ok": ("Near its {years}-year high and passed the growth, returns, valuation and volume checks", "{years} saal ke high ke paas hai aur growth, return, valuation, volume ke check pass hain"),
+    "r_high_no": ("Near its {years}-year high without enough proof (failed: {what}): do not chase", "{years} saal ke high ke paas hai par saboot kam hai (fail: {what}): peeche mat bhaago"),
+    "r_breakout": ("Strong stock near its high: only half size, keep the stop", "High ke paas mazboot stock: aadha hi lagao, stop zaroor rakho"),
+    "r_falling": ("Still falling (below its 5-day average and lower than 3 days ago): wait for it to turn", "Abhi gir raha hai (5-din average se neeche aur 3 din pehle se kam): palatne ka intezaar karo"),
     "r_pledge_bad": ("Promoters have pledged {v:g}% of their shares", "Promoters ne {v:g}% shares girvi rakhe hain"),
     "r_news_good": ("Recent news is positive (news score {v:g})", "Haal ki khabar achhi hai (news score {v:g})"),
     "r_news_bad": ("Recent news is negative (news score {v:g})", "Haal ki khabar buri hai (news score {v:g})"),
@@ -129,8 +136,12 @@ def explain(r, limits=None):
         add("good", "r_debt_good", v=round(v, 2))
     elif v is not None and v > 1.5:
         add("warn", "r_debt_bad", v=round(v, 2))
-    v = _num(f.get("pe_ratio"))
-    if v is not None and 0 < v <= 25:
+    v, m = _num(f.get("pe_ratio")), _num(f.get("peer_pe"))
+    if v is not None and v > 0 and m:
+        group = f.get("peer_name") or "market"
+        tone, code = ("good", "r_pe_peer_good") if v <= 1.1 * m else ("warn", "r_pe_peer_bad") if v > 1.5 * m else ("info", "r_pe_peer_mid")
+        add(tone, code, v=round(v, 1), m=m, n=f.get("peer_count"), group=group)
+    elif v is not None and 0 < v <= 25:
         add("good", "r_pe_good", v=round(v, 1))
     elif v is not None and v > 50:
         add("warn", "r_pe_bad", v=round(v, 1))
@@ -145,13 +156,24 @@ def explain(r, limits=None):
             add("warn", "r_news_bad", v=round(v))
     if r.get("capped"):
         add("warn", "r_capped")
-    if r.get("state") == "BUY" and "buy_low" in r and "buy_high" in r:
+    if r.get("near_high"):
+        if r.get("high_failed"):
+            add("warn", "r_high_no", years=r.get("years", 1), what=", ".join(r["high_failed"]))
+        else:
+            add("good", "r_high_ok", years=r.get("years", 1))
+    if r.get("breakout"):
+        add("warn", "r_breakout")
+    if r.get("falling") and not r.get("allocation"):
+        add("warn", "r_falling")
+    if r.get("allocation"):
+        pass  # no entry timing for a fixed ETF share
+    elif r.get("state") == "BUY" and "buy_low" in r and "buy_high" in r:
         add("good", "r_buy_zone", low=r["buy_low"], high=r["buy_high"])
     elif r.get("weak"):
         add("warn", "r_wait_weak")
-    elif "buy_low" in r and "buy_high" in r:
+    elif "buy_low" in r and "buy_high" in r and not r.get("falling") and not r.get("high_failed"):
         add("info", "r_wait", low=r["buy_low"], high=r["buy_high"])
-    if all(k in r for k in ("stop", "buy_low", "buy_high", "target1", "target2")):
+    if not r.get("allocation") and all(k in r for k in ("stop", "buy_low", "buy_high", "target1", "target2")):
         mid = (r["buy_low"] + r["buy_high"]) / 2
         if mid > 0 and r["stop"] < mid:
             add("info", "r_levels", stop=r["stop"], risk=round(100 * (mid - r["stop"]) / mid, 1), t1=r["target1"], t2=r["target2"])

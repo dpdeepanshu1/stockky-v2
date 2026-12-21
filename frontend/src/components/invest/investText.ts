@@ -62,6 +62,7 @@ const T = {
   score: ["Score", "Score"],
   state_buy: ["In buy range", "Buy range me"],
   state_wait: ["Wait", "Ruko"],
+  state_alloc: ["Fixed share", "Fixed hissa"],
   price: ["Price", "Price"],
   buy_range: ["buy", "buy"],
   target: ["Target", "Target"],

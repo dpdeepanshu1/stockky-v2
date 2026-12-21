@@ -28,10 +28,12 @@ export default function PickCard({ lang, r, open = true, actions }: { lang: Lang
         <b className="tr-iv-sym">{r.symbol}</b>
         <span className="tr-iv-sector">{r.sector}</span>
         <Chip as="span" tone={r.score >= 70 ? "ok" : r.score >= 50 ? "neutral" : "warn"} symbol={r.score >= 70 ? "✓" : r.score >= 50 ? "•" : "⚠"}>{t("score")} {r.score}</Chip>
-        <Chip as="span" tone={buy ? "ok" : "warn"} symbol={buy ? "✓" : "○"}>{buy ? t("state_buy") : t("state_wait")}</Chip>
+        {r.allocation ? <Chip as="span" tone="neutral" symbol="•">{t("state_alloc")}</Chip>
+          : <Chip as="span" tone={buy ? "ok" : "warn"} symbol={buy ? "✓" : "○"}>{buy ? t("state_buy") : t("state_wait")}</Chip>}
       </header>
       <p className="tr-iv-levels">
-        {t("price")} {rupees(r.price)} · {t("buy_range")} {rupees(r.buy_low)}–{rupees(r.buy_high)} · {t("target")} {rupees(r.target1)}–{rupees(r.target2)} · {t("stop")} {rupees(r.stop)}
+        {t("price")} {rupees(r.price)}
+        {!r.allocation && <> · {t("buy_range")} {rupees(r.buy_low)}–{rupees(r.buy_high)} · {t("target")} {rupees(r.target1)}–{rupees(r.target2)} · {t("stop")} {rupees(r.stop)}</>}
       </p>
       {r.qty ? <p className="tr-iv-qty"><b>{t("buy_n", { qty: r.qty })} = {rupees(r.amount)}</b></p> : null}
       {r.similar && <p className="tr-iv-note">{t("similar", { other: r.similar.with, corr: r.similar.corr })}</p>}

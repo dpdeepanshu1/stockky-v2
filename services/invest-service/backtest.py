@@ -188,6 +188,7 @@ def run(data, start, end, capital=100000, buy_every=5, slippage=0.001, with_core
                     if a and not a["weak"]:
                         found.append((a["parts"]["trend"] + a["parts"]["risk"], symbol))
                 core = [s for s in main.CORE if s not in ETFS] if with_core else []
+                state["shortlist"] = {"count": sum(1 for x in universe if x in data), "up": len(found)}  # the score needed follows breadth, as in the app
                 symbols = dict.fromkeys(list(ETFS) + core + list(held) + [s for _, s in sorted(found, reverse=True)[:SHORTLIST_SIZE]])
                 rows = [a for a in (score(data, s, today) for s in symbols if s in data and today - data[s].days[data[s].upto(today)] <= 7) if a]
                 rows.sort(key=lambda r: -r["score"])

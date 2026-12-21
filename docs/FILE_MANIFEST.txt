@@ -1782,6 +1782,8 @@ services/invest-service/main.py
 services/invest-service/make_universe.py
 services/invest-service/messages.py
 services/invest-service/quality.py
+services/invest-service/sector_rules.py
+services/invest-service/sectors.json
 services/invest-service/requirements.txt
 services/invest-service/session_keys.py
 services/invest-service/sweep_report.txt
@@ -1789,7 +1791,9 @@ services/invest-service/tax.py
 services/invest-service/tests/test_activity.py
 services/invest-service/tests/test_backtest.py
 services/invest-service/tests/test_main.py
+services/invest-service/tests/conftest.py
 services/invest-service/tests/test_quality.py
+services/invest-service/tests/test_sector.py
 services/invest-service/universe.json
 services/kronos-forecast-service/.dockerignore
 services/kronos-forecast-service/Dockerfile

@@ -2,7 +2,7 @@
 
     python backtest.py /path/to/eod2_data/daily            (data: github.com/BennyThadikaran/eod2_data)
 
-What is replayed, with the app's own functions: scoring and buy range (score_series), portfolio plan with
+What is replayed, with the app's own functions: scoring (with 12-month strength against NIFTYBEES) and buy range (score_series), portfolio plan with
 ETF share, caps, weak-market rule and correlation check (plan), stop moves (update_levels), exits and the
 2-week rule (exit_signal). Signals use the day's close; orders fill at the NEXT day's open.
 
@@ -19,7 +19,7 @@ import main
 
 ETFS = ("NIFTYBEES", "GOLDBEES")
 NOT_STOCKS = ("bees", "etf", "liquid", "gold", "silver")  # same filter as make_universe.py
-UNIVERSE_SIZE, SHORTLIST_SIZE, UNIVERSE_EVERY, BARS = 500, 60, 63, 260
+UNIVERSE_SIZE, SHORTLIST_SIZE, UNIVERSE_EVERY, BARS = 500, 60, 63, 252
 
 
 class Series:
@@ -78,13 +78,20 @@ def top_stocks(data, day):
     return [symbol for _, symbol in sorted(ranked, reverse=True)[:UNIVERSE_SIZE]]
 
 
+def market_return(data, day):
+    s = data.get("NIFTYBEES")
+    i = s.upto(day) if s else -1
+    return main.year_return(s.c[max(0, i - main.YEAR):i + 1]) if i >= 0 else None
+
+
 def score(data, symbol, day):
     s = data.get(symbol)
     i = s.upto(day) if s else -1
     if i < 199:
         return None
     lo = max(0, i + 1 - BARS)
-    return main.score_series(symbol, s.c[lo:i + 1].tolist(), s.h[lo:i + 1].tolist(), s.l[lo:i + 1].tolist(), "mid", cap_unknown=False)
+    return main.score_series(symbol, s.c[lo:i + 1].tolist(), s.h[lo:i + 1].tolist(), s.l[lo:i + 1].tolist(), "mid", cap_unknown=False,
+                             volumes=s.v[lo:i + 1].tolist(), market=None if symbol in ETFS else market_return(data, day))
 
 
 def moves(data, symbol, day):
@@ -182,11 +189,10 @@ def run(data, start, end, capital=100000, buy_every=5, slippage=0.001, with_core
             if n % UNIVERSE_EVERY == 0:
                 universe = top_stocks(data, today)
             if n % buy_every == 0 and cash >= 1500:
-                found = []
-                for symbol in universe:
-                    a = score(data, symbol, today)
-                    if a and not a["weak"]:
-                        found.append((a["parts"]["trend"] + a["parts"]["risk"], symbol))
+                state["sector_stats"] = None
+                seen = [a for a in (score(data, symbol, today) for symbol in universe) if a]
+                stats = state["sector_stats"] = main.sector_table(seen) if main.cfg()["sector_rules"] else None
+                found = [(main.shortlist_key(a, stats), a["symbol"]) for a in seen if not a["weak"]]
                 core = [s for s in main.CORE if s not in ETFS] if with_core else []
                 state["shortlist"] = {"count": sum(1 for x in universe if x in data), "up": len(found)}  # the score needed follows breadth, as in the app
                 symbols = dict.fromkeys(list(ETFS) + core + list(held) + [s for _, s in sorted(found, reverse=True)[:SHORTLIST_SIZE]])

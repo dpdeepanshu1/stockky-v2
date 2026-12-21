@@ -148,6 +148,7 @@ const T = {
   s_sell_score: ["Below this score a stock is weak", "Is score se neeche kamzor"],
   s_slab_pct: ["Your income tax slab %", "Aapka income tax slab %"],
   s_max_corr_pct: ["Correlation limit % (100 = off)", "Correlation limit % (100 = band)"],
+  s_sector_rules: ["Sector-based adaptive rules (1 = on, 0 = off)", "Sector ke hisaab se adaptive rules (1 = on, 0 = off)"],
   s_slots: ["Scan times (HH:MM, comma separated)", "Scan ke samay (HH:MM, comma se alag)"],
 } as const;
 

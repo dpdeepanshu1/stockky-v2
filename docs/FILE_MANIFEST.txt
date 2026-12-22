@@ -593,6 +593,8 @@ scripts/check_table_name_collisions.py
 scripts/conftest.py
 scripts/control_snapshot.py
 scripts/daily_trade_report.py
+scripts/db_probe.py
+scripts/db_probe.sh
 scripts/delete-old-css.ps1
 scripts/dhan_half_sell_probe.py
 scripts/dhan_sell_probe.py
@@ -808,6 +810,7 @@ scripts/test_round732_cap_names_priced.py
 scripts/test_round733_cap_checks.py
 scripts/test_round735_shadow_cron_summary.py
 scripts/test_round736_slow_report_fingerprint.py
+scripts/test_round740_gate_trim_db_probe.py
 scripts/test_service_onoff_advice.py
 scripts/test_setup_engine.py
 scripts/test_short_exit_paths.py
@@ -1782,16 +1785,16 @@ services/invest-service/main.py
 services/invest-service/make_universe.py
 services/invest-service/messages.py
 services/invest-service/quality.py
+services/invest-service/requirements.txt
 services/invest-service/sector_rules.py
 services/invest-service/sectors.json
-services/invest-service/requirements.txt
 services/invest-service/session_keys.py
 services/invest-service/sweep_report.txt
 services/invest-service/tax.py
+services/invest-service/tests/conftest.py
 services/invest-service/tests/test_activity.py
 services/invest-service/tests/test_backtest.py
 services/invest-service/tests/test_main.py
-services/invest-service/tests/conftest.py
 services/invest-service/tests/test_quality.py
 services/invest-service/tests/test_sector.py
 services/invest-service/universe.json

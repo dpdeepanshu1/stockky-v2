@@ -29,7 +29,7 @@ def window_return(closes, n):
 
 def metrics(closes, highs, volumes=()):
     """Everything the sector rules need from the last year of daily bars. None with fewer than 200 bars."""
-    if len(closes) < 200:
+    if len(closes) < 200 or not len(highs):
         return None
     closes, highs = list(closes[-253:]), list(highs[-252:])
     m = {k: window_return(closes, n) for k, n in WINDOWS.items()}

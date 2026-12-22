@@ -2,7 +2,7 @@
 """gate_rule_summary.py - round 679: apply the P2 rule of the 23 Nov plan to the saved daily gate reads. Read-only, stdlib only, no network.
 
   python3 scripts/gate_rule_summary.py [gates_out/gates_2026-11-23.txt ...]     (no argument = every gates_out/gates_*.txt)
-      [--charges 0.25] [--stop 1.5] [--min-days 3] [--min-names 60] [--min-ran-pct 15]
+      [--charges 0.25] [--stop 1.5] [--min-days 3] [--min-names 60] [--min-ran-pct 15] [--cash 9675]
 
 Input = the text that `bash scripts/gates_daily.sh` prints and saves (gates_out/gates_<DAY>.txt): per gate the BLOCKED NAMES table (a trailing * marks a name
 that came from an event tab) and the "DHAN 1-MIN OUTCOMES" tables. The "structure gate, recorded bars" section repeats the same names from partial bars and is skipped.
@@ -11,12 +11,16 @@ A name counts once per day and gate; in the all-names group once per day (first 
 A group may be loosened only when ALL of these hold (the rule of the plan, section 2 P2):
   (a) at least --min-days sessions read,  (b) at least --min-names priced names,  (c) at least --min-ran-pct % of them RAN (best >= +2% and close above),
   (d) the mean close beats --charges (round-trip charges seen in the records, about 0.25 points per trade),
-  (e) the worst dip of every RAN name stayed inside --stop (the planned stop, in %).
+  (e) the worst dip of every RAN name stayed inside --stop (the planned stop, in %),
+  (f) round 740: the mean close still beats --charges WITHOUT the best name (22 Dec: one name, JSWHL +10.75 %, lifted cap_cash_available_cap from +0.21 to +0.26 and flipped it to CANDIDATE),
+  (g) round 740, only with --cash (or STOCKKY_CASH): the names that cost no more than that cash (one share affordable) beat --charges on their own; the cash and capital caps turn away
+      names the account cannot buy at all, and a verdict that counts them says nothing about the trades the account could make.
 Nothing here changes a gate: it prints KEEP or CANDIDATE and the numbers behind it."""
 from __future__ import annotations
 
 import argparse
 import glob
+import os
 import re
 import statistics
 import sys
@@ -62,11 +66,11 @@ def parse(text: str) -> list[dict]:
         o = OUT.match(line)
         if o:
             sym, hhmm, px, best, worst, close, label = o.groups()
-            rows.append(dict(day=day, gate=gate, symbol=sym, block=hhmm, best=float(best), worst=float(worst), close=float(close), label=label, event=sym in starred, waits=waits.get(sym)))
+            rows.append(dict(day=day, gate=gate, symbol=sym, block=hhmm, price=float(px), best=float(best), worst=float(worst), close=float(close), label=label, event=sym in starred, waits=waits.get(sym)))
             continue
         n = NODATA.match(line)
         if n:
-            rows.append(dict(day=day, gate=gate, symbol=n.group(1), block=n.group(2), best=None, worst=None, close=None, label="no_data", event=n.group(1) in starred, waits=waits.get(n.group(1))))
+            rows.append(dict(day=day, gate=gate, symbol=n.group(1), block=n.group(2), price=None, best=None, worst=None, close=None, label="no_data", event=n.group(1) in starred, waits=waits.get(n.group(1))))
     return rows
 
 
@@ -92,7 +96,17 @@ def stats(rows: list[dict], charges: float, stop: float) -> dict:
                    below_1=sum(1 for r in p if r["worst"] <= -1.0),
                    stop_mean=statistics.fmean([(-stop if r["worst"] <= -stop else r["close"]) for r in p]),
                    mean_best=statistics.fmean([r["best"] for r in p]))
+        # round 740: the mean without the single best close (None when there is only one priced name)
+        out["mean_ex_best"] = statistics.fmean(sorted(closes)[:-1]) if n > 1 else None
     return out
+
+
+def with_afford(s: dict, rows: list[dict], a) -> dict:
+    """Round 740: add s['afford'] = the stats of the names whose price is at most the cash (only when --cash is given)."""
+    cash = getattr(a, "cash", 0) or 0
+    if cash > 0:
+        s["afford"] = stats([r for r in rows if r.get("price") is not None and r["price"] <= cash], a.charges, a.stop)
+    return s
 
 
 def block_bucket(r: dict) -> str:
@@ -142,6 +156,12 @@ def verdict(s: dict, a) -> tuple[str, list[str]]:
     deep = [r for r in s["ran_names"] if r["worst"] <= -a.stop]
     if deep:
         fails.append("(e) RAN names dipped past the stop: " + ", ".join(f"{r['symbol']} {r['worst']:.2f}" for r in deep))
+    xb = s.get("mean_ex_best")
+    if s["mean_close"] > a.charges and xb is not None and xb <= a.charges:
+        fails.append(f"(f) without the best name the mean close is {xb:+.2f}%, not above charges {a.charges:.2f}: one name carries it")
+    aff = s.get("afford")
+    if aff is not None and aff["priced"] >= 5 and aff["mean_close"] <= a.charges:
+        fails.append(f"(g) the {aff['priced']} names the cash of {getattr(a, 'cash', 0):g} can buy have mean close {aff['mean_close']:+.2f}%, not above charges {a.charges:.2f}")
     return ("CANDIDATE" if not fails else "KEEP"), fails
 
 
@@ -155,6 +175,14 @@ def show(title: str, s: dict, a) -> None:
         print(f"  RAN {s['ran_pct']:.1f}%   mean close {s['mean_close']:+.2f}%   median close {s['median_close']:+.2f}%   mean best {s['mean_best']:+.2f}%   "
               f"worst <= -1%: {s['below_1']} of {s['priced']}")
         print(f"  mean close if a stop at -{a.stop:g}% had fired: {s['stop_mean']:+.2f}%   after charges {a.charges:.2f}: {s['stop_mean'] - a.charges:+.2f}%  (buy-everything, before sizing)")
+        if s.get("mean_ex_best") is not None:
+            print(f"  mean close without the best name: {s['mean_ex_best']:+.2f}%")
+        aff = s.get("afford")
+        if aff is not None:
+            print(f"  one share affordable (price <= cash {getattr(a, 'cash', 0):g}): {aff['priced']} of {s['priced']} priced names" + (f"   RAN {aff['ran_pct']:.1f}%   mean close {aff['mean_close']:+.2f}%" if aff["priced"] else ""))
+            tooc = [r for r in s["ran_names"] if r.get("price") is not None and r["price"] > getattr(a, "cash", 0)]
+            if tooc:
+                print("  RAN names that cost more than the cash: " + ", ".join(f"{r['symbol']} {r['price']:g}" for r in tooc))
         if s["ran_names"]:
             print("  RAN names (best / worst dip / close): " + ", ".join(f"{r['symbol']} {r['best']:+.1f}/{r['worst']:+.1f}/{r['close']:+.1f}" for r in s["ran_names"]))
     v, fails = verdict(s, a)
@@ -170,8 +198,14 @@ def main(argv=None) -> int:
     ap.add_argument("--min-names", type=int, default=60)
     ap.add_argument("--min-ran-pct", type=float, default=15.0)
     ap.add_argument("--min-slice", type=int, default=30, help="round 688: fewer priced names than this in a slice is marked few")
+    ap.add_argument("--cash", type=float, default=None, help="round 740: cash of the account (default: env STOCKKY_CASH, else off); adds the one-share-affordable check (g)")
     ap.add_argument("--no-slices", action="store_true", help="round 688: skip the by-hour / by-waits breakdown")
     a = ap.parse_args(argv)
+    if a.cash is None:
+        try:
+            a.cash = float(os.environ.get("STOCKKY_CASH", "") or 0)
+        except ValueError:
+            a.cash = 0.0
     files = a.files or sorted(glob.glob("gates_out/gates_*.txt"))
     if not files:
         print("no gates_out/gates_*.txt yet: run  bash scripts/gates_daily.sh  after 15:45 IST first")
@@ -183,9 +217,12 @@ def main(argv=None) -> int:
     rows = [r for r in rows if not str(r["gate"]).startswith("cap_")]       # round 732: names the entry cap turned down get their own gate row above, not a place in the "all blocked names" totals
     print(f"GATE RULE CHECK  files {len(files)}  rows {len(rows)}  (charges {a.charges:.2f}, stop {a.stop:g}%, need {a.min_days} sessions / {a.min_names} names / {a.min_ran_pct:g}% RAN)")
     for g in sorted({r["gate"] for r in per_gate}):
-        show(f"gate {g}", stats([r for r in per_gate if r["gate"] == g], a.charges, a.stop), a)
-    show("all blocked names (one row per name and day)", stats(dedupe(rows, False), a.charges, a.stop), a)
-    show("event-sourced names only (* in the blocked table), first candidate of P2", stats([r for r in dedupe(rows, False) if r["event"]], a.charges, a.stop), a)
+        gr = [r for r in per_gate if r["gate"] == g]
+        show(f"gate {g}", with_afford(stats(gr, a.charges, a.stop), gr, a), a)
+    allr = dedupe(rows, False)
+    show("all blocked names (one row per name and day)", with_afford(stats(allr, a.charges, a.stop), allr, a), a)
+    ev = [r for r in allr if r["event"]]
+    show("event-sourced names only (* in the blocked table), first candidate of P2", with_afford(stats(ev, a.charges, a.stop), ev, a), a)
     if not a.no_slices:
         allrows = dedupe(rows, False)
         show_slices("all blocked names by hour of the first block", allrows, block_bucket, a)

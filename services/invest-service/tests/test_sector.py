@@ -55,3 +55,10 @@ def test_business_limits_follow_the_sector():
     assert quality.red_flags({"debt_to_equity": 3}, False) == ["debt"]
     assert quality.red_flags({"debt_to_equity": 3}, False, {"debt_to_equity": 1.6}) == []
     assert quality.red_flags({"earnings_growth": -18}, False, {"earnings_growth": -10}) == []
+
+
+def test_round740_metrics_without_any_high_is_none_not_an_error():
+    import sector_rules
+    closes = [100 + i * 0.1 for i in range(260)]
+    assert sector_rules.metrics(closes, [], [1000] * 126) is None
+    assert sector_rules.metrics(closes, closes, [1000] * 126) is not None

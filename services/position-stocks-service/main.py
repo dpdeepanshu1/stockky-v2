@@ -278,6 +278,14 @@ async def lifespan(app: FastAPI):
     ws_client.register_on_tick(_engine_tick_hook)
     logger.info("position-stocks-service: ready on port %d", config.PORT)
 
+    # round 741: load the Dhan security list in the background so the first entry of the day does not wait for the download
+    # (23 Dec: 36.5 s in security_id). Non-fatal; DHAN_SECURITY_WARM_ENABLED=0 turns it off.
+    try:
+        from execution import dhan_client as _dhan_client_warm
+        _dhan_client_warm.start_security_warm_task()
+    except Exception as _we:  # noqa: BLE001
+        logger.debug("startup Dhan security warm-up not started (non-fatal): %s", _we)
+
     # group305: Market Board (display + shadow logging only). Never fatal: a failure here must not stop the scalper.
     _board_task = None
     if config.BOARD_ENABLED:

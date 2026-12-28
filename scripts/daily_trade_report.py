@@ -26,7 +26,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -54,14 +54,14 @@ def num(v: Any) -> Optional[float]:
         return None
 
 
-def _row(service: str, tid: Any, sym: Any, opened: Any, closed: Any, pnl: Any, ret: Any, reason: Any, qty: Any = None, origin: str = "system", ret_basis: Optional[str] = None, swing: bool = False, setup: Any = None) -> Optional[Dict[str, Any]]:
+def _row(service: str, tid: Any, sym: Any, opened: Any, closed: Any, pnl: Any, ret: Any, reason: Any, qty: Any = None, origin: str = "system", ret_basis: Optional[str] = None, swing: bool = False, setup: Any = None, feat: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     o, c = parse_ts(opened), parse_ts(closed)
     p = num(pnl)
     if o is None or c is None or p is None:
         return None
     o, c = o.astimezone(IST), c.astimezone(IST)
     return {"service": service, "id": tid, "symbol": str(sym or "?"), "entry": o, "exit": c, "day": c.date().isoformat(),
-            "held_min": max(0.0, (c - o).total_seconds() / 60.0), "pnl": p, "ret": num(ret), "reason": str(reason or "-"), "qty": num(qty), "origin": origin, "ret_basis": ret_basis, "swing": bool(swing), "setup": setup}
+            "held_min": max(0.0, (c - o).total_seconds() / 60.0), "pnl": p, "ret": num(ret), "reason": str(reason or "-"), "qty": num(qty), "origin": origin, "ret_basis": ret_basis, "swing": bool(swing), "setup": setup, "feat": feat or {}}
 
 
 def is_unbooked(r: Dict[str, Any]) -> bool:
@@ -69,6 +69,24 @@ def is_unbooked(r: Dict[str, Any]) -> bool:
     08:57 before the open). It is not a trade: counting it as a non-losing day reset the losing streak and flipped service_advice."""
     pnl = r.get("net_pnl") if r.get("net_pnl") is not None else r.get("gross_pnl")
     return num(pnl) == 0.0 and num(r.get("return_pct")) is None
+
+
+_FEAT_NUM = ("conviction", "entry_slippage_pct", "entry_vs_catalyst_pct", "imbalance_5", "tier")
+_FEAT_CAT = ("source_tab", "decision_label", "catalyst_type", "stop_basis", "entry_bucket_ist")
+
+
+def _entry_feat(r: Dict[str, Any]) -> Dict[str, Any]:
+    """Round 742: the entry-time fields of a records row (known when the order was sent), kept on the report row for the failed-entry features table. Missing = absent."""
+    f: Dict[str, Any] = {}
+    for k in _FEAT_NUM:
+        v = num(r.get(k))
+        if v is not None:
+            f[k] = v
+    for k in _FEAT_CAT:
+        v = r.get(k)
+        if v not in (None, ""):
+            f[k] = str(v)
+    return f
 
 
 def rows_from_rt(doc: Any, origin: str = "all", drops: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
@@ -96,7 +114,7 @@ def rows_from_rt(doc: Any, origin: str = "all", drops: Optional[Dict[str, int]] 
         _sw = (str(r.get("source_tab") or "").lower() == "swing"
                or str(r.get("decision_label") or r.get("entry_decision_label") or "").upper() == "SWING_MOMENTUM")
         x = _row("real-trade", r.get("position_id"), r.get("symbol"), r.get("opened_at"), r.get("closed_at"), pnl, r.get("return_pct"), r.get("exit_reason"),
-                 r.get("quantity"), og, r.get("return_basis"), _sw, r.get("setup"))
+                 r.get("quantity"), og, r.get("return_basis"), _sw, r.get("setup"), _entry_feat(r))
         if x:
             out.append(x)
         elif drops is not None:
@@ -372,6 +390,37 @@ def _median_hhmm(rs: List[Dict[str, Any]]) -> str:
 def _median_held(rs: List[Dict[str, Any]]) -> str:
     import statistics
     return fmt_hold(statistics.median([r["held_min"] for r in rs])) if rs else "-"
+
+
+def failed_entry_features_section(rows: List[Dict[str, Any]], min_n: int = 8) -> List[str]:
+    """Round 742 (read-only): Real Trade intraday failed entries against the rest on what was known at entry: the mean of each numeric field and the count of each category.
+    Shows '(few)' under 3 trades in a group and says so under min_n failed entries: it is a table to read over several days, not a rule. Empty list without a failed entry."""
+    base = [r for r in rows if r.get("service") == "real-trade" and not is_swing_row(r) and r.get("entry") is not None]
+    fe = [r for r in base if is_failed_entry(r["reason"])]
+    ot = [r for r in base if not is_failed_entry(r["reason"])]
+    if not fe:
+        return []
+    def mean(rs, k):
+        v = [r["feat"][k] for r in rs if k in (r.get("feat") or {})]
+        return (sum(v) / len(v), len(v)) if len(v) >= 3 else None
+    L = ["", "=" * 100, "REAL TRADE FAILED-ENTRY FEATURES (known at entry; failed vs the rest)", "=" * 100]
+    L.append(f"  trades: failed entry {len(fe)}, all others {len(ot)}" + (f"   (only {len(fe)} failed entries: read over more days, never as a rule)" if len(fe) < min_n else ""))
+    L.append(f"  {'numeric field (mean, n)':<30}{'failed entry':>20}{'all others':>20}")
+    for k in _FEAT_NUM:
+        a, b = mean(fe, k), mean(ot, k)
+        if a is None and b is None:
+            continue
+        fmt = lambda x: "(few)" if x is None else f"{x[0]:+.2f}  n={x[1]}"
+        L.append(f"  {k:<30}{fmt(a):>20}{fmt(b):>20}")
+    for k in _FEAT_CAT:
+        ca = Counter(r["feat"][k] for r in fe if k in (r.get("feat") or {}))
+        cb = Counter(r["feat"][k] for r in ot if k in (r.get("feat") or {}))
+        if not ca and not cb:
+            continue
+        L.append(f"  {k}:")
+        for v in sorted(set(ca) | set(cb), key=lambda x: -(ca[x] + cb[x]))[:6]:
+            L.append(f"    {v:<28}failed {ca[v]:>3}   others {cb[v]:>3}")
+    return L
 
 
 def failed_fingerprint_section(rows: List[Dict[str, Any]], min_n: int = 8) -> List[str]:
@@ -650,6 +699,8 @@ def build_report(rows: List[Dict[str, Any]], days: int, min_n: int = 8, header: 
     L += _ts + ([""] if _ts else [])
     _fp = failed_fingerprint_section(rows, min_n)
     L += _fp + ([""] if _fp else [])
+    _ff = failed_entry_features_section(rows, min_n)
+    L += _ff + ([""] if _ff else [])
     _sh = shadow_section(rows, min_n)
     L += _sh
     # plain-words flags, only where there are enough trades

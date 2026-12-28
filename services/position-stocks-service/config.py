@@ -1377,6 +1377,12 @@ SYMBOL_LOCK_SWEEP_MIN_AGE_S = _get_float("SYMBOL_LOCK_SWEEP_MIN_AGE_S", 600.0)
 # refused; 0 = the old behaviour (first error refuses the entry). The pause is DELAY x attempt number, in seconds.
 SYMBOL_LOCK_DB_RETRIES = _get_int("SYMBOL_LOCK_DB_RETRIES", 1)
 SYMBOL_LOCK_DB_RETRY_DELAY_S = _get_float("SYMBOL_LOCK_DB_RETRY_DELAY_S", 0.3)
+# round 742 (opt-in, default OFF): on an entry's SKIP paths the symbol-lock release (a DB delete + commit) runs in a background thread with its own session, so a slow database no
+# longer holds the entry loop for seconds (28 Dec: INSERT/DELETE on stockky_shared_symbol_lock 18.6 % of slow time). The next claim of the SAME symbol waits (bounded by
+# SYMBOL_LOCK_ASYNC_WAIT_S) for its pending release, so a late delete can never remove a fresh claim (the AEGISVOPAK double-position hazard). A failed background release is
+# left to the stale sweep (SYMBOL_LOCK_SWEEP_MIN_AGE_S). The crash-cleanup path always releases synchronously.
+SYMBOL_LOCK_ASYNC_RELEASE = _get_bool("SYMBOL_LOCK_ASYNC_RELEASE", False)
+SYMBOL_LOCK_ASYNC_WAIT_S = _get_float("SYMBOL_LOCK_ASYNC_WAIT_S", 16.0)
 
 # ---- E266 (2026-10-30): conviction-based trade size (capital/conviction_sizing.py, orders/conviction.py, capital/ledger.py) -----------------------------------
 # Before: every trade got about the same rupees (risk % / slots / stop, slot-capped at SCALP_SLOT_NOTIONAL_CAP_MULT x pool/slots = 30 % of the pool), whatever the

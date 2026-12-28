@@ -585,7 +585,64 @@ def _hold_cur() -> Optional[_Hold]:
     return getattr(_hold_tl, "cur", None)
 
 
+# round 742: pending background releases, symbol -> Event (set when the release finished, ok or not). Guarded by _pending_lock.
+_pending_lock = _threading.Lock()
+_pending_release: dict = {}
+
+
+def _release_in_background(symbol: str) -> None:
+    """Runs in a daemon thread: release this service's claim on `symbol` with a session of its own, then signal. Never raises."""
+    ev = None
+    try:
+        from db import get_session_factory
+        s = get_session_factory()()
+        try:
+            shared_symbol_lock.release(s, symbol)
+        finally:
+            try:
+                s.close()
+            except Exception as e:  # noqa: BLE001
+                logger.debug("entry: closing the background release session failed (ignored): %s", e)
+    except Exception as e:  # noqa: BLE001
+        logger.error("entry: background symbol-lock release for %s failed (%s) - the stale sweep will clear it", symbol, e)
+    finally:
+        with _pending_lock:
+            ev = _pending_release.pop(symbol, None)
+        if ev is not None:
+            ev.set()
+
+
+def _async_unlock(symbol: str) -> bool:
+    """Start a background release for `symbol`; False when one is already pending or the thread could not start (caller then releases synchronously)."""
+    sym = str(symbol).strip().upper()
+    with _pending_lock:
+        if sym in _pending_release:
+            return False
+        ev = _threading.Event()
+        _pending_release[sym] = ev
+    try:
+        _threading.Thread(target=_release_in_background, args=(sym,), name=f"lock-release-{sym}", daemon=True).start()
+        return True
+    except Exception as e:  # noqa: BLE001
+        with _pending_lock:
+            _pending_release.pop(sym, None)
+        logger.warning("entry: could not start the background release for %s (%s) - releasing synchronously", sym, e)
+        return False
+
+
+def _wait_pending_release(symbol: str) -> None:
+    """Before a new claim of `symbol`: wait (bounded) for its pending background release so the late delete cannot remove the new claim."""
+    sym = str(symbol).strip().upper()
+    with _pending_lock:
+        ev = _pending_release.get(sym)
+    if ev is None:
+        return
+    if not ev.wait(max(0.0, float(getattr(config, "SYMBOL_LOCK_ASYNC_WAIT_S", 16.0)))):
+        logger.warning("entry: background release for %s still pending after the wait - claiming anyway", sym)
+
+
 def _hold_claim(db, symbol):
+    _wait_pending_release(symbol)
     ok = shared_symbol_lock.try_claim(db, symbol)
     h = _hold_cur()
     if ok and h is not None:
@@ -593,8 +650,9 @@ def _hold_claim(db, symbol):
     return ok
 
 
-def _hold_unlock(db, symbol):
-    shared_symbol_lock.release(db, symbol)
+def _hold_unlock(db, symbol, sync: bool = False):
+    if sync or not getattr(config, "SYMBOL_LOCK_ASYNC_RELEASE", False) or not _async_unlock(symbol):
+        shared_symbol_lock.release(db, symbol)
     h = _hold_cur()
     if h is not None and h.symbol == symbol:
         h.claimed = False
@@ -654,7 +712,7 @@ def _hold_cleanup(db, exc: BaseException) -> None:
             logger.critical("entry: capital release for %s FAILED after a crash (%s) - %.2f stays reserved", h.symbol, e, h.value)
     if h.claimed:
         try:
-            _hold_unlock(db, h.symbol)
+            _hold_unlock(db, h.symbol, sync=True)
         except Exception as e:  # noqa: BLE001
             logger.critical("entry: symbol claim release for %s FAILED after a crash (%s) - the symbol stays locked", h.symbol, e)
 

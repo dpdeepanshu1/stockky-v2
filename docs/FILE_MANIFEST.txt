@@ -3229,6 +3229,7 @@ services/real-trade-service/tests/test_round709_gate_or.py
 services/real-trade-service/tests/test_round711_no_setup_default.py
 services/real-trade-service/tests/test_round712_gate_or_entry.py
 services/real-trade-service/tests/test_round714_swing_min_or_switch_reject_reason.py
+services/real-trade-service/tests/test_round743_recent_candidates_lookup.py
 services/real-trade-service/tests/test_rt_circuit_breaker.py
 services/real-trade-service/tests/test_rt_entry_helpers.py
 services/real-trade-service/tests/test_rt_reconcile.py

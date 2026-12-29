@@ -76,6 +76,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 import config
@@ -2974,51 +2975,45 @@ def _recently_candidated_symbols(db: Session, mode: str, hours: Optional[float] 
         gate6_cutoff = datetime.now(timezone.utc) - timedelta(
             minutes=config.ENTRY_GATE6_REQUEUE_MINUTES
         )
-        # Latest decision per symbol within the full cooldown window —
-        # ordered so the loop below only keeps the first (most recent) row
-        # it sees per symbol.
-        decision_rows = (
-            db.query(models.TradeDecision.symbol, models.TradeDecision.action,
-                     models.TradeDecision.reasoning, models.TradeDecision.created_at)
-            .join(models.TradeCandidate, models.TradeDecision.candidate_id == models.TradeCandidate.id)
-            .filter(models.TradeCandidate.mode == mode,
-                    # Match main.py's own dashboard-query convention (see its
-                    # "latest_decisions" block): decision_type/candidate_id
-                    # filtered explicitly rather than relying on the join
-                    # alone. No current caller creates an EXIT decision with
-                    # candidate_id set (exit_engine.py never writes
-                    # TradeDecision rows at all today, and manual_engine.py's
-                    # ENTRY decisions leave candidate_id NULL) — but the
-                    # model comment lists EXIT as a valid decision_type, so
-                    # this is defense-in-depth against a future EXIT path
-                    # that starts setting candidate_id, not a live bug fix.
+        # Round 743: only the LATEST decision per symbol matters here, and only for a Gate 6 skip that is older than the requeue window. The old query fetched EVERY
+        # ENTRY decision of every excluded symbol inside the cooldown window, `reasoning` (a CLOB) included, then kept the first row per symbol in Python: on 29 Dec it was
+        # 65 % of the slow database time (130 'SELECT trade_decisions' lines of 1.5 to 9.9 s). Now: (1) the newest created_at per symbol (no text column), (2) only for the
+        # symbols whose newest decision is older than the requeue window, one more narrow read (symbol, created_at) that asks the database whether THAT row is a WAIT
+        # whose reasoning holds the Gate 6 phrase. Same result set as before; the IN list is cut into chunks of 400 (Oracle refuses more than 1000 in one list, and the
+        # except below would then silently fall back to the full cooldown).
+        _syms = sorted(excluded)
+        _filters = (models.TradeCandidate.mode == mode,
+                    # Match main.py's own dashboard-query convention (see its "latest_decisions" block): decision_type / candidate_id filtered explicitly.
                     models.TradeDecision.decision_type == "ENTRY",
                     models.TradeDecision.candidate_id.isnot(None),
-                    models.TradeDecision.symbol.in_(excluded),
                     models.TradeCandidate.received_at >= cutoff)
-            .order_by(models.TradeDecision.symbol, models.TradeDecision.created_at.desc())
-            .all()
-        )
-        latest_by_symbol: dict[str, tuple] = {}
-        for sym, action, reasoning, created_at in decision_rows:
-            if sym not in latest_by_symbol:
-                latest_by_symbol[sym] = (action, reasoning, created_at)
-
-        # tz_utils.as_aware() is this codebase's own established fix for
-        # exactly this comparison (see its module docstring: the same
-        # naive-vs-aware TypeError already crashed GET /status/REAL and
-        # POST /dhan/connect before that module existed). Using it here
-        # instead of ad-hoc tzinfo-stripping keeps this file consistent
-        # with the other 7 modules that already rely on it, rather than a
-        # second, only-locally-reasoned-about way of handling the same bug.
-        for sym, (action, reasoning, created_at) in latest_by_symbol.items():
-            is_gate6_skip = (
-                action == "WAIT"
-                and reasoning
-                and "composite quality score" in reasoning
-            )
-            aware_created_at = as_aware(created_at)
-            if is_gate6_skip and aware_created_at is not None and aware_created_at < gate6_cutoff:
+        newest: dict[str, Any] = {}
+        for i in range(0, len(_syms), 400):
+            part = _syms[i:i + 400]
+            for sym, last in (
+                db.query(models.TradeDecision.symbol, func.max(models.TradeDecision.created_at))
+                .join(models.TradeCandidate, models.TradeDecision.candidate_id == models.TradeCandidate.id)
+                .filter(*_filters, models.TradeDecision.symbol.in_(part))
+                .group_by(models.TradeDecision.symbol)
+                .all()
+            ):
+                newest[sym] = last
+        # tz_utils.as_aware() is this codebase's own established fix for the naive-vs-aware comparison.
+        stale = [sym for sym, last in newest.items() if last is not None and (as_aware(last) is not None) and as_aware(last) < gate6_cutoff]
+        gate6_rows: set = set()
+        for i in range(0, len(stale), 400):
+            part = stale[i:i + 400]
+            for sym, created_at in (
+                db.query(models.TradeDecision.symbol, models.TradeDecision.created_at)
+                .join(models.TradeCandidate, models.TradeDecision.candidate_id == models.TradeCandidate.id)
+                .filter(*_filters, models.TradeDecision.symbol.in_(part),
+                        models.TradeDecision.action == "WAIT",
+                        models.TradeDecision.reasoning.contains("composite quality score"))
+                .all()
+            ):
+                gate6_rows.add((sym, created_at))
+        for sym in stale:
+            if (sym, newest[sym]) in gate6_rows:
                 excluded.discard(sym)
     except Exception as e:
         # Fail-safe: keep the full-cooldown exclusion set as computed above

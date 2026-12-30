@@ -55,7 +55,8 @@ def _seed(db, n, seed=1):
     for i in range(n):
         sym = f"S{i:04d}"
         mode = "REAL" if rnd.random() > 0.1 else "DEMO"
-        cand = models.TradeCandidate(mode=mode, symbol=sym, received_at=now - timedelta(minutes=rnd.randint(1, 400)))
+        recv = rnd.randint(1, 400)
+        cand = models.TradeCandidate(mode=mode, symbol=sym, received_at=now - timedelta(minutes=recv))
         db.add(cand)
         db.flush()
         for _ in range(rnd.randint(0, 4)):
@@ -64,7 +65,7 @@ def _seed(db, n, seed=1):
                 mode=mode, symbol=sym, candidate_id=None if kind == "nullcand" else cand.id,
                 decision_type="EXIT" if kind == "exit" else "ENTRY", action="ENTER" if kind == "enter" else "WAIT",
                 reasoning={"g6": "rejected by composite quality score ranking", "risk": "risk check failed"}.get(kind, "x"),
-                created_at=now - timedelta(minutes=rnd.randint(0, 300))))
+                created_at=now - timedelta(minutes=rnd.randint(0, recv))))   # round 744: a decision is always created after its candidate was received
     db.commit()
 
 

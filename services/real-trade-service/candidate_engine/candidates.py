@@ -2982,10 +2982,17 @@ def _recently_candidated_symbols(db: Session, mode: str, hours: Optional[float] 
         # whose reasoning holds the Gate 6 phrase. Same result set as before; the IN list is cut into chunks of 400 (Oracle refuses more than 1000 in one list, and the
         # except below would then silently fall back to the full cooldown).
         _syms = sorted(excluded)
+        # Round 744: the 30 Dec review showed round 743 did NOT cut the slow time (SELECT trade_decisions still 61 % of it, p50 4.6 s, max 13.4 s, now the
+        # `max(created_at)` query itself). Cause: the join reached trade_decisions only through candidate_id (no index) and nothing on the decision side matched an
+        # index, so Oracle read the whole table. Added: TradeDecision.mode and TradeDecision.created_at >= cutoff. Same rows: entry.py / manual_engine create the
+        # decision with the candidate's own mode, and a decision is always created AFTER its candidate was received, so created_at >= received_at >= cutoff. With
+        # these two filters ix_trade_decisions_mode_type_created (mode, decision_type, created_at) is a short range scan over the cooldown window only.
         _filters = (models.TradeCandidate.mode == mode,
+                    models.TradeDecision.mode == mode,
                     # Match main.py's own dashboard-query convention (see its "latest_decisions" block): decision_type / candidate_id filtered explicitly.
                     models.TradeDecision.decision_type == "ENTRY",
                     models.TradeDecision.candidate_id.isnot(None),
+                    models.TradeDecision.created_at >= cutoff,
                     models.TradeCandidate.received_at >= cutoff)
         newest: dict[str, Any] = {}
         for i in range(0, len(_syms), 400):

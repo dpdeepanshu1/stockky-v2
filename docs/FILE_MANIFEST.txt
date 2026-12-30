@@ -699,6 +699,14 @@ scripts/setup-secrets.html
 scripts/setup_backtest.py
 scripts/shared_copies_baseline.json
 scripts/short_history_replay.py
+scripts/sims/README.txt
+scripts/sims/bt_exp.py
+scripts/sims/run_all.sh
+scripts/sims/sim_intraday.py
+scripts/sims/sim_load.py
+scripts/sims/sim_momentum.py
+scripts/sims/sim_realtrades.py
+scripts/sims/sim_tax.py
 scripts/six_month_backtest.py
 scripts/stagnation_after_exit.py
 scripts/stats_loop.sh
@@ -3230,6 +3238,7 @@ services/real-trade-service/tests/test_round711_no_setup_default.py
 services/real-trade-service/tests/test_round712_gate_or_entry.py
 services/real-trade-service/tests/test_round714_swing_min_or_switch_reject_reason.py
 services/real-trade-service/tests/test_round743_recent_candidates_lookup.py
+services/real-trade-service/tests/test_round744_decision_side_filters.py
 services/real-trade-service/tests/test_rt_circuit_breaker.py
 services/real-trade-service/tests/test_rt_entry_helpers.py
 services/real-trade-service/tests/test_rt_reconcile.py

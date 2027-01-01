@@ -17,16 +17,30 @@ nice python3 sim_load.py "$DAILY" "$WORK"
 nice python3 sim_intraday.py "$WORK" | tee "$OUT/1_intraday.txt"
 nice python3 sim_momentum.py "$WORK" "$DAILY" | tee "$OUT/2_momentum.txt"
 nice python3 sim_realtrades.py "$REPO/rt_records_120d.json" | tee "$OUT/3_realtrades.txt"
-# Invest Guide replays (repo's own backtest.py; bt_exp.py is a copy with BUY_AT=close|gapclose switch)
+# Invest Guide replays: backtest.py imports the service's main.py (fastapi), which the host Python does not have, so they run inside the
+# invest-service image (no network, data read-only, 1 CPU, 3 GB). Falls back to the host Python when fastapi is installed there.
 IV="$REPO/services/invest-service"
-cd "$IV"
-nice python3 backtest.py "$DAILY" --trades "$OUT/base_trades.csv" | tee "$OUT/4_invest_base.txt"
-nice python3 backtest.py "$DAILY" --buy-every 10 | tee "$OUT/4_invest_every10.txt"
-nice python3 backtest.py "$DAILY" --capital 1000000 | tee "$OUT/4_invest_10lakh.txt"
-cp "$HERE/bt_exp.py" "$IV/bt_exp.py"
-BUY_AT=close PYTHONPATH=. nice python3 bt_exp.py "$DAILY" | tee "$OUT/4_invest_buy_at_close.txt"
-BUY_AT=gapclose GAP=0.01 PYTHONPATH=. nice python3 bt_exp.py "$DAILY" | tee "$OUT/4_invest_gap_defer.txt"
-rm -f "$IV/bt_exp.py"
-echo "Tax step: read the 'Rules' final value from 4_invest_base.txt, then run:"
-echo "  python3 $HERE/sim_tax.py $OUT/base_trades.csv 100000 <RULES_FINAL> <NEVERSELL_FINAL> <NIFTYBEES_FINAL>"
+IMAGE="${INVEST_IMAGE:-stockky-v2-invest-service}"
+if python3 -c "import fastapi" 2>/dev/null; then
+  run_py() { (cd "$IV" && nice python3 "$@"); }
+  EODDIR="$DAILY"; BTX="$HERE/bt_exp.py"; BTX_RUN() { (cd "$IV" && cp "$BTX" bt_exp.py && PYTHONPATH=. python3 bt_exp.py "$EODDIR"; rm -f bt_exp.py); }
+else
+  command -v docker >/dev/null || { echo "need docker or a Python with fastapi for the Invest replays"; exit 1; }
+  D="docker run --rm --network none --cpus 1 --memory 3g -v $DAILY:/eod:ro -v $OUT:/out"
+  run_py() { $D --entrypoint python "$IMAGE" "$@"; }
+  BTX_RUN() { $D -v "$HERE/bt_exp.py":/app/bt_exp.py:ro -e BUY_AT -e GAP --entrypoint python "$IMAGE" bt_exp.py /eod; }
+  EODDIR=/eod
+  TR=/out/base_trades.csv
+fi
+TR="${TR:-$OUT/base_trades.csv}"
+run_py backtest.py "$EODDIR" --trades "$TR" | tee "$OUT/4_invest_base.txt"
+run_py backtest.py "$EODDIR" --buy-every 10 | tee "$OUT/4_invest_every10.txt"
+run_py backtest.py "$EODDIR" --capital 1000000 | tee "$OUT/4_invest_10lakh.txt"
+BUY_AT=close BTX_RUN | tee "$OUT/4_invest_buy_at_close.txt"
+BUY_AT=gapclose GAP=0.01 BTX_RUN | tee "$OUT/4_invest_gap_defer.txt"
+# after-tax view from the baseline: the three final values are on the 'Final value' line (Rules, Never sell, NIFTYBEES)
+read -r R N B < <(awk '/^Final value/ {gsub(",",""); print $3, $4, $5}' "$OUT/4_invest_base.txt")
+echo
+echo "=== after-tax view of the baseline ==="
+python3 "$HERE/sim_tax.py" "$OUT/base_trades.csv" 100000 "$R" "$N" "$B" | tee "$OUT/5_tax.txt"
 echo "All results are in $OUT"

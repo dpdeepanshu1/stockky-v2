@@ -565,6 +565,8 @@ services:
       # otherwise falls back to the dead api-gateway-puwd.onrender.com host.
       - API_GATEWAY_URL=http://api-gateway:8000
       - PORT=8006
+      # round 746: master switch for AUTOMATIC new entries. false = only exits / stops / manual BUYs run. Set POSITION_STOCKS_AUTO_ENTRIES=true in .env to turn entries back on (after a profitable paper / shadow run).
+      - POSITION_STOCKS_AUTO_ENTRIES=${POSITION_STOCKS_AUTO_ENTRIES:-false}
       # group 270: previous-day daily candles for the opening gate (screening/prev_day.py)
       - MARKET_DATA_URL=http://market-data-service:8001
       # round 151: glibc keeps one malloc arena per thread and holds freed memory after a burst; two arenas let RSS fall back. Compare VmHWM before / after (/board/status memory).

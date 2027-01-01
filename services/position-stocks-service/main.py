@@ -767,7 +767,7 @@ async def _pullback_rearm_step(db, trigger, gate, summary, _stage):
     free slot, loss brake, market filter, circuit breaker) and the same quality gate + attempt_entry gates. Returns the entered symbol or None.
     Never raises: any failure here leaves the normal scan untouched."""
     try:
-        if trigger != "AUTO" or not pullback_rearm.enabled() or not gate.auto_pilot_enabled:
+        if trigger != "AUTO" or not pullback_rearm.enabled() or not gate.auto_pilot_enabled or not config.AUTO_ENTRIES_ENABLED:
             return None
         _t = time.perf_counter()
         hits = pullback_rearm.scan()
@@ -1261,6 +1261,11 @@ async def _run_cycle(db: Session, trigger: str) -> dict:
     # manual cycle trigger working regardless of auto-pilot state).
     if trigger == "AUTO" and not gate.auto_pilot_enabled:
         summary["skipped_reason"] = "AUTO_PILOT_OFF"
+        return _finalize()
+
+    # Round 746: the explicit master switch (POSITION_STOCKS_AUTO_ENTRIES). No candidate row, no DB write: the cycle just ends.
+    if trigger == "AUTO" and not config.AUTO_ENTRIES_ENABLED:
+        summary["skipped_reason"] = "AUTO_ENTRIES_OFF"
         return _finalize()
 
     # group163 (item 4): every slot already taken -> attempt_entry() could only answer

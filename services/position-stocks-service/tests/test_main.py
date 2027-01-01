@@ -407,6 +407,27 @@ class TestRunCycleScanOnward:
         summary = asyncio.run(m._run_cycle(db, trigger="MANUAL"))
         assert summary["skipped_reason"] != "AUTO_PILOT_OFF"
 
+    def test_round746_auto_entries_off_stops_auto_cycle(self, db, monkeypatch):
+        self._base_patches(monkeypatch)
+        monkeypatch.setattr(m, "scan", lambda **kw: [_candidate("SBIN")])
+        called = {"n": 0}
+        monkeypatch.setattr(m.quality_gate, "get_cache_batch", lambda db, syms: called.__setitem__("n", 1) or {})
+        monkeypatch.setattr(m.config, "AUTO_ENTRIES_ENABLED", False)
+        self._armed_gate(db)
+        summary = asyncio.run(m._run_cycle(db, trigger="AUTO"))
+        assert summary["skipped_reason"] == "AUTO_ENTRIES_OFF"
+        assert called["n"] == 0
+
+    def test_round746_manual_trigger_ignores_auto_entries_off(self, db, monkeypatch):
+        self._base_patches(monkeypatch)
+        monkeypatch.setattr(m, "scan", lambda **kw: [_candidate("SBIN")])
+        monkeypatch.setattr(m.quality_gate, "get_cache_batch", lambda db, syms: {})
+        monkeypatch.setattr(m.quality_gate, "upsert_cache_batch", lambda db, res: None)
+        monkeypatch.setattr(m.config, "AUTO_ENTRIES_ENABLED", False)
+        self._armed_gate(db)
+        summary = asyncio.run(m._run_cycle(db, trigger="MANUAL"))
+        assert summary["skipped_reason"] != "AUTO_ENTRIES_OFF"
+
     # ── 2026-10-02 loss-day gates wired into _run_cycle (AUTO only) ──────────
     def _gates_setup(self, db, monkeypatch):
         m._capital_starved.clear()   # module-level cooldown dict leaks SBIN from earlier tests

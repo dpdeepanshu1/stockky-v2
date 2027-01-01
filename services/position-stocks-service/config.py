@@ -377,6 +377,11 @@ _STARTUP_ARMED_DEFAULT = False
 # ── Shared Dhan account-wide order-rate budget ──────────────────────────────
 DAILY_ORDER_BUDGET = _get_int("POSITION_STOCKS_DAILY_ORDER_BUDGET", 300)
 # E39: real cap on NEW automatic entries per IST day (orders/entry_cap.py). 0 = off. Round 210 (4 Nov 2026): 50 ships (was 10 - E46: two full turns of the 5 scalp slots). The 10 cap was reached at 10:28 on 4 Nov and no new entry was taken for the rest of the day (ENTRY_CAP). The 4% daily loss stop, the account-wide loss cap and the open-positions cap still limit the day. Change it on the calibration page.
+# Round 746: master switch for AUTOMATIC new entries (AUTO cycles and pullback re-arms). false = screening, the board and every exit / stop / EOD square-off keep running,
+# manual BUYs still work, only the automatic BUY is not sent (cycle skipped_reason AUTO_ENTRIES_OFF, no DB row written). The code default is true so a bare checkout
+# behaves as before; docker-compose ships it false (POSITION_STOCKS_AUTO_ENTRIES, 31 Dec 2026 review: 53 trades, win 17%, net -226 in 5 sessions; scorecard ENTERED LONG
+# n=44, avg60 -0.94%, lb95 -1.45%). Turn it back on only after a paper / shadow run shows a positive net after charges.
+AUTO_ENTRIES_ENABLED = _get_bool("POSITION_STOCKS_AUTO_ENTRIES", True)
 MAX_ENTRIES_PER_DAY = _get_int("POSITION_STOCKS_MAX_ENTRIES_PER_DAY", 50)
 
 # ── Daily loss kill switch (tighter than real-trade-service's, by design) ──
